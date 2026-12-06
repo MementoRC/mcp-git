@@ -718,6 +718,10 @@ def _check(**overrides) -> dict:
 
 
 def _pr_client(checks, checks_status=200, extra=()):
+    # Real check runs have unique ids; the paginator dedupes on them.
+    checks = [
+        {**c, "id": c["id"] + i} if "id" in c else c for i, c in enumerate(checks)
+    ]
     return FakeClient(
         [
             *extra,
@@ -741,7 +745,7 @@ class TestPrChecks:
     @pytest.mark.asyncio
     async def test_pr_checks_returns_failure_when_check_runs_not_200(self):
         result = await _checks(_pr_client([], checks_status=500))
-        assert result == "❌ Failed to get check runs: 500"
+        assert result == "❌ Failed to get check runs: 500 - "
 
     @pytest.mark.asyncio
     async def test_pr_checks_returns_message_when_no_check_runs(self):
@@ -753,14 +757,14 @@ class TestPrChecks:
         await _checks(client, status="completed")
         assert client.calls[1] == (
             "/repos/o/r/commits/abcdef1234567/check-runs",
-            {"params": {"status": "completed"}},
+            {"params": {"status": "completed", "per_page": 100, "page": 1}},
         )
 
     @pytest.mark.asyncio
-    async def test_pr_checks_sends_empty_params_when_no_status(self):
+    async def test_pr_checks_sends_only_paging_params_when_no_status(self):
         client = _pr_client([_check()])
         await _checks(client)
-        assert client.calls[1][1] == {"params": {}}
+        assert client.calls[1][1] == {"params": {"per_page": 100, "page": 1}}
 
     @pytest.mark.asyncio
     async def test_pr_checks_filters_by_conclusion_when_conclusion_given(self):
@@ -778,7 +782,7 @@ class TestPrChecks:
     async def test_pr_checks_formats_full_run_when_all_fields_present(self):
         result = await _checks(_pr_client([_check()]))
         assert result.split("\n") == [
-            "Check runs for PR #5 (commit abcdef12):",
+            "Check runs for PR #5 (commit abcdef12): 1 check runs",
             "",
             "✅ build",
             "   Status: completed",
@@ -841,7 +845,7 @@ class TestFailingJobs:
     @pytest.mark.asyncio
     async def test_failing_jobs_returns_failure_when_check_runs_not_200(self):
         result = await _failing(_pr_client([], checks_status=502))
-        assert result == "❌ Failed to get check runs: 502"
+        assert result == "❌ Failed to get check runs: 502 - "
 
     @pytest.mark.asyncio
     async def test_failing_jobs_returns_message_when_none_failing(self):
