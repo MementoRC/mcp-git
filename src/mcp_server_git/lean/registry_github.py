@@ -85,6 +85,14 @@ from .registry_github_workflow import workflow_action_tool_definitions
 
 logger = logging.getLogger(__name__)
 _REPLY_KEYWORDS = ("thread", "review thread", "review comment", "reply", "discussion")
+_FORK_PR_APPROVAL_KEYWORDS = (
+    "fork",
+    "fork pr",
+    "pull request approval",
+    "first-time contributor",
+    "workflow approval",
+    "actions approval",
+)
 
 
 def _register_github_tools(interface: Any, github_service: Any):
@@ -384,6 +392,7 @@ def _register_github_tools(interface: Any, github_service: Any):
             schema=GitHubGetForkPrApproval.model_json_schema(),
             domain="github",
             complexity="focused",
+            keywords=_FORK_PR_APPROVAL_KEYWORDS,
         ),
         ToolDefinition(
             name="github_update_fork_pr_approval",
@@ -392,6 +401,7 @@ def _register_github_tools(interface: Any, github_service: Any):
             schema=GitHubUpdateForkPrApproval.model_json_schema(),
             domain="github",
             complexity="comprehensive",
+            keywords=_FORK_PR_APPROVAL_KEYWORDS,
         ),
         ToolDefinition(
             name="github_get_workflow_permissions",

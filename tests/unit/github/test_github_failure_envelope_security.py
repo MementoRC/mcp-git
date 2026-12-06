@@ -11,6 +11,10 @@ import pytest
 
 from mcp_server_git.github._failures import http_failure
 from mcp_server_git.github.check_markers import enabled_line
+from mcp_server_git.github.fork_pr_approval import (
+    github_get_fork_pr_approval,
+    github_update_fork_pr_approval,
+)
 from mcp_server_git.github.permissions import (
     github_get_actions_permissions,
     github_get_branch_protection,
@@ -58,7 +62,7 @@ def github_client():
     client.get = AsyncMock(return_value=_response(404))
     patches = [
         patch(f"mcp_server_git.github.{module}.github_client_context")
-        for module in ("security", "permissions", "scanning")
+        for module in ("security", "permissions", "fork_pr_approval", "scanning")
     ]
     for p in patches:
         p.start().return_value.__aenter__.return_value = client
@@ -167,6 +171,26 @@ async def test_github_update_actions_permissions_returns_tool_failure_when_input
 
     assert isinstance(result, ToolFailure)
     assert result.startswith("❌ allowed_actions must be")
+
+
+@pytest.mark.asyncio
+async def test_github_get_fork_pr_approval_returns_tool_failure_when_repo_is_404(
+    github_client,
+):
+    result = await github_get_fork_pr_approval("owner", "repo")
+
+    assert isinstance(result, ToolFailure)
+    assert result.startswith("❌ Repository owner/repo not found")
+
+
+@pytest.mark.asyncio
+async def test_github_update_fork_pr_approval_returns_tool_failure_when_input_invalid(
+    github_client,
+):
+    result = await github_update_fork_pr_approval("owner", "repo", "nope")
+
+    assert isinstance(result, ToolFailure)
+    assert result.startswith("❌ approval_policy must be one of")
 
 
 @pytest.mark.asyncio

@@ -15,7 +15,7 @@ from mcp_server_git.github._failures import http_failure
 from mcp_server_git.github._payload import provided_fields
 from mcp_server_git.github.check_markers import bool_marker
 from mcp_server_git.github.client import github_client_context
-from mcp_server_git.utils.tool_failure import ToolFailure, fail
+from mcp_server_git.utils.tool_failure import fail
 
 logger = logging.getLogger(__name__)
 
@@ -110,129 +110,6 @@ async def github_update_actions_permissions(
             f"Unexpected error updating Actions permissions: {e}", exc_info=True
         )
         return fail(f"❌ Error updating Actions permissions: {str(e)}")
-
-
-FORK_PR_APPROVAL_POLICIES = (
-    "first_time_contributors_new_to_github",
-    "first_time_contributors",
-    "all_external_contributors",
-)
-
-
-def _fork_pr_approval_http_failure_message(
-    action: str, repo_owner: str, repo_name: str, status: int
-) -> ToolFailure | None:
-    """Clear failure for 403/404 on the fork-pr-contributor-approval endpoint."""
-    if status == 404:
-        return fail(
-            f"❌ Repository {repo_owner}/{repo_name} not found, or the token lacks "
-            f"access to its Actions settings (cannot {action})"
-        )
-    if status == 403:
-        return fail(
-            f"❌ Forbidden: the token lacks admin/Actions-settings permission on "
-            f"{repo_owner}/{repo_name} (cannot {action})"
-        )
-    return None
-
-
-async def github_get_fork_pr_approval(
-    repo_owner: str,
-    repo_name: str,
-) -> str:
-    """Get the fork pull request contributor approval policy for a repository."""
-    logger.debug(f"🔍 Getting fork PR approval policy for {repo_owner}/{repo_name}")
-
-    try:
-        async with github_client_context() as client:
-            response = await client.get(
-                f"/repos/{repo_owner}/{repo_name}/actions/permissions/fork-pr-contributor-approval"
-            )
-
-            message = _fork_pr_approval_http_failure_message(
-                "get fork PR approval policy", repo_owner, repo_name, response.status
-            )
-            if message:
-                return message
-            if response.status != 200:
-                return await http_failure("get fork PR approval policy", response)
-
-            data = await response.json()
-            return (
-                f"Fork PR contributor approval for {repo_owner}/{repo_name}:\n"
-                f"approval_policy: {data.get('approval_policy', 'N/A')}"
-            )
-
-    except ValueError as auth_error:
-        logger.error(f"Authentication error getting fork PR approval: {auth_error}")
-        return fail(f"❌ {str(auth_error)}")
-    except ConnectionError as conn_error:
-        logger.error(f"Connection error getting fork PR approval: {conn_error}")
-        return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error getting fork PR approval: {e}", exc_info=True)
-        return fail(f"❌ Error getting fork PR approval policy: {str(e)}")
-
-
-async def github_update_fork_pr_approval(
-    repo_owner: str,
-    repo_name: str,
-    approval_policy: str,
-) -> str:
-    """Set the fork PR contributor approval policy, then re-read the real state."""
-    logger.debug(f"🚀 Updating fork PR approval policy for {repo_owner}/{repo_name}")
-
-    if approval_policy not in FORK_PR_APPROVAL_POLICIES:
-        return fail(
-            "❌ approval_policy must be one of: "
-            + ", ".join(FORK_PR_APPROVAL_POLICIES)
-            + f" (got {approval_policy!r})"
-        )
-
-    try:
-        async with github_client_context() as client:
-            endpoint = f"/repos/{repo_owner}/{repo_name}/actions/permissions/fork-pr-contributor-approval"
-
-            response = await client.put(
-                endpoint, json={"approval_policy": approval_policy}
-            )
-
-            message = _fork_pr_approval_http_failure_message(
-                "update fork PR approval policy", repo_owner, repo_name, response.status
-            )
-            if message:
-                return message
-            if response.status not in [200, 204]:
-                return await http_failure("update fork PR approval policy", response)
-
-            confirm = await client.get(endpoint)
-            if confirm.status != 200:
-                return await http_failure(
-                    "confirm fork PR approval policy after update", confirm
-                )
-            confirmed = (await confirm.json()).get("approval_policy")
-
-            if confirmed != approval_policy:
-                return fail(
-                    f"❌ Update accepted but confirmed policy is {confirmed!r}, "
-                    f"expected {approval_policy!r} for {repo_owner}/{repo_name}"
-                )
-
-            logger.info("Successfully updated fork PR approval policy")
-            return (
-                f"✅ Updated fork PR contributor approval for {repo_owner}/{repo_name}\n"
-                f"approval_policy (confirmed): {confirmed}"
-            )
-
-    except ValueError as auth_error:
-        logger.error(f"Authentication error updating fork PR approval: {auth_error}")
-        return fail(f"❌ {str(auth_error)}")
-    except ConnectionError as conn_error:
-        logger.error(f"Connection error updating fork PR approval: {conn_error}")
-        return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error updating fork PR approval: {e}", exc_info=True)
-        return fail(f"❌ Error updating fork PR approval policy: {str(e)}")
 
 
 async def github_get_workflow_permissions(
