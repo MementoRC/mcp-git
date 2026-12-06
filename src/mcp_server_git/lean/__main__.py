@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 
 from ..identity.env_policy import scrub_server_env
 from ..identity.policy import init_policy
+from ..utils.redact import install_log_redaction
 from .interface import create_git_lean_interface
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,7 @@ def main(repository: Path | None, verbose: int) -> None:
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
         stream=sys.stderr,
     )
+    install_log_redaction()
 
     # Validate repository path if provided
     if repository:

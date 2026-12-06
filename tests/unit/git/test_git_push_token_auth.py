@@ -17,7 +17,6 @@ import git
 import git.cmd
 import pytest
 
-from mcp_server_git.git import _github_token
 from mcp_server_git.git._push_auth import (
     CREDENTIAL_OVERRIDES,
     TOKEN_ENV_VAR,
@@ -45,8 +44,8 @@ NETWORK_BLOCK = (
 def isolated_git_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Global config whose github helper points at a missing executable.
 
-    The token is injected explicitly (fake env value; gh stubbed to None) so
-    resolution can never fall through to the machine's real token.
+    The token is injected explicitly (fake env value) so resolution can never
+    fall through to the machine's real token.
     """
     home = tmp_path / "home"
     home.mkdir()
@@ -59,7 +58,6 @@ def isolated_git_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(gitconfig))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GITHUB_TOKEN", TOKEN)
-    monkeypatch.setattr(_github_token, "_get_github_token_from_cli", lambda: None)
     return gitconfig
 
 
@@ -152,7 +150,7 @@ def test_git_push_returns_env_source_note_when_token_from_environment(
     assert [h.name for h in git.Repo(bare_remote).heads] == ["main"]
 
 
-def test_git_push_returns_dotenv_source_note_when_token_in_repo_dotenv(
+def test_git_push_uses_system_git_when_token_only_in_repo_dotenv(
     work_repo: git.Repo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("GITHUB_TOKEN")
@@ -160,18 +158,8 @@ def test_git_push_returns_dotenv_source_note_when_token_in_repo_dotenv(
 
     result = git_push(work_repo)
 
-    assert result.endswith("\n🔐 Used server GitHub token (repo .env GITHUB_TOKEN)")
-
-
-def test_git_push_returns_cli_source_note_when_only_gh_has_token(
-    work_repo: git.Repo, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv("GITHUB_TOKEN")
-    monkeypatch.setattr(_github_token, "_get_github_token_from_cli", lambda: TOKEN)
-
-    result = git_push(work_repo, refspec="main:refs/heads/copy")
-
-    assert result.endswith("\n🔐 Used server GitHub token (GitHub CLI gh auth token)")
+    assert "Used server GitHub token" not in result
+    assert TOKEN not in result
 
 
 def test_git_push_leaves_token_out_of_git_config_when_push_succeeds(

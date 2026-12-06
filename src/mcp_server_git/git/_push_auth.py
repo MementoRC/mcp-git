@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from ..identity import identity_for_slug, slug_from_url
+from ..identity.broker import strict_refusal
+from ..identity.policy import is_strict
 from ..utils.git_import import Repo
 from ._github_token import resolve_github_token
 
@@ -37,16 +39,12 @@ TOKEN_HELPER = (
 )
 CREDENTIAL_OVERRIDES = (HELPER_RESET, TOKEN_HELPER)
 
-_SOURCE_LABELS = {
-    ".env": "repo .env GITHUB_TOKEN",
-    "env": "GITHUB_TOKEN environment variable",
-    "gh": "GitHub CLI gh auth token",
-}
+_SOURCE_LABELS = {"env": "GITHUB_TOKEN environment variable"}
 
 
 @dataclass(frozen=True)
 class PushAuth:
-    """A resolved server token and where it came from (.env, env or gh)."""
+    """A resolved server token and where it came from (identity or env)."""
 
     token: str = field(repr=False)
     source: str
@@ -85,7 +83,11 @@ def is_github_https(url: str) -> bool:
 
 
 def resolve_push_auth(repo: Repo, url: str) -> PushAuth | None:
-    """Token auth for a GitHub HTTPS push URL, else None (system git as-is)."""
+    """Token auth for a GitHub HTTPS push URL, else None (system git as-is).
+
+    Raises:
+        IdentityRefused: strict mode and no identity maps to the push URL.
+    """
     if not is_github_https(url):
         return None
     slug = slug_from_url(url)
@@ -94,6 +96,8 @@ def resolve_push_auth(repo: Repo, url: str) -> PushAuth | None:
         logger.info("Push using identity %s", identity.name)
         return PushAuth(identity.token, f"{IDENTITY_PREFIX}{identity.name}")
     resolved = resolve_github_token(repo)
+    if resolved is None and is_strict():
+        raise strict_refusal(slug)
     return PushAuth(*resolved) if resolved else None
 
 

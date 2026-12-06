@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from mcp_server_git.lean.token_limiter import MCPTokenLimiter
+from mcp_server_git.utils.redact import redact
 
 logger = logging.getLogger(__name__)
 
@@ -113,13 +114,14 @@ class ResponseOffloader:
             content = json.dumps(result, indent=2, default=str)
         else:
             content = str(result)
+        content = redact(content)
 
         path = self._write_to_tmp(content, tool_name)
         self._cleanup_old_files()
         summary = self._generate_summary(result, tool_name)
 
         return {
-            "summary": summary,
+            "summary": redact(summary),
             "full_output_path": path,
             "offloaded": True,
         }

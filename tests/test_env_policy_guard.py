@@ -16,16 +16,11 @@ DOTENV_FUNCS = {"load_dotenv", "dotenv_values", "find_dotenv"}
 BUILDERS = {"build_child_env", "_clean_git_env"}
 
 # (relative path, callee) -> reason. Must stay exactly in sync with the code.
-SUBPROCESS_ALLOWLIST = {
-    ("github/cli.py", "subprocess.run"): "part 3: gh token injection",
-    ("git/_github_token.py", "subprocess.run"): "part 3: legacy gh auth token path",
-    ("git/_push_ops.py", "subprocess.run"): "part 3: push path",
-}
+SUBPROCESS_ALLOWLIST: dict[tuple[str, str], str] = {}
 DOTENV_ALLOWLIST = {
     ("http_lean_server.py", "load_dotenv"): "startup load, before the strict scrub",
     ("lean/__main__.py", "load_dotenv"): "startup load, before the strict scrub",
     ("identity/config.py", "dotenv_values"): "reads env files, never loads os.environ",
-    ("git/_github_token.py", "dotenv_values"): "part 3: legacy repo .env read",
 }
 
 

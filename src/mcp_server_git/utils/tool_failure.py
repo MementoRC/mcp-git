@@ -1,5 +1,7 @@
 """Explicit failure type for string-returning tool operations."""
 
+from .redact import redact
+
 __all__ = ["ToolFailure", "fail"]
 
 
@@ -14,5 +16,5 @@ class ToolFailure(str):
 
 
 def fail(message: str) -> ToolFailure:
-    """Return *message* marked as a tool failure."""
-    return ToolFailure(message)
+    """Return *message* marked as a tool failure, with token text masked."""
+    return ToolFailure(redact(message))

@@ -2,31 +2,13 @@
 
 import logging
 import os
-import subprocess
 
+from ..identity.refusal import IdentityRefused
 from ..utils.tool_failure import fail
+from ._gh_runner import _run_gh_command
 from ._update_fields import first_required_error
 
 logger = logging.getLogger(__name__)
-
-
-def _run_gh_command(args: list[str], cwd: str) -> tuple[str, str, int]:
-    """Run GitHub CLI command and return stdout, stderr, and return code"""
-    try:
-        result = subprocess.run(
-            ["gh"] + args, cwd=cwd, capture_output=True, text=True, timeout=60
-        )
-        return result.stdout, result.stderr, result.returncode
-    except subprocess.TimeoutExpired:
-        return "", "Command timed out", 1
-    except FileNotFoundError:
-        return (
-            "",
-            "GitHub CLI (gh) not found. Please install it from https://cli.github.com/",
-            1,
-        )
-    except Exception as e:
-        return "", str(e), 1
 
 
 def _validate_repo_path(repo_path: str) -> str:
@@ -41,7 +23,7 @@ def _validate_repo_path(repo_path: str) -> str:
     return ""
 
 
-def gh_create_pr(
+async def gh_create_pr(
     repo_path: str,
     title: str,
     body: str | None = None,
@@ -76,13 +58,15 @@ def gh_create_pr(
             args.append("--web")
 
         # Run command
-        stdout, stderr, returncode = _run_gh_command(args, repo_path)
+        stdout, stderr, returncode = await _run_gh_command(args, repo_path)
 
         if returncode != 0:
             return fail(f"❌ Failed to create PR: {stderr}")
 
         return f"✅ Pull request created successfully\n{stdout.strip()}"
 
+    except IdentityRefused as refusal:
+        return refusal.as_failure()
     except Exception as e:
         return fail(f"❌ Create PR error: {str(e)}")
 
@@ -108,7 +92,7 @@ def _build_edit_pr_args(
     return args
 
 
-def gh_edit_pr(
+async def gh_edit_pr(
     repo_path: str,
     pr_number: int,
     title: str | None = None,
@@ -153,18 +137,20 @@ def gh_edit_pr(
         )
 
         # Run command
-        _stdout, stderr, returncode = _run_gh_command(args, repo_path)
+        _stdout, stderr, returncode = await _run_gh_command(args, repo_path)
 
         if returncode != 0:
             return fail(f"❌ Failed to edit PR: {stderr}")
 
         return f"✅ Pull request #{pr_number} edited successfully"
 
+    except IdentityRefused as refusal:
+        return refusal.as_failure()
     except Exception as e:
         return fail(f"❌ Edit PR error: {str(e)}")
 
 
-def gh_merge_pr(
+async def gh_merge_pr(
     repo_path: str,
     pr_number: int,
     merge_method: str = "merge",
@@ -201,18 +187,20 @@ def gh_merge_pr(
             args.append("--auto")
 
         # Run command
-        stdout, stderr, returncode = _run_gh_command(args, repo_path)
+        stdout, stderr, returncode = await _run_gh_command(args, repo_path)
 
         if returncode != 0:
             return fail(f"❌ Failed to merge PR: {stderr}")
 
         return f"✅ Pull request #{pr_number} merged successfully using {merge_method}\n{stdout.strip()}"
 
+    except IdentityRefused as refusal:
+        return refusal.as_failure()
     except Exception as e:
         return fail(f"❌ Merge PR error: {str(e)}")
 
 
-def gh_close_pr(
+async def gh_close_pr(
     repo_path: str,
     pr_number: int,
     comment: str | None = None,
@@ -231,18 +219,20 @@ def gh_close_pr(
             args.extend(["--comment", comment])
 
         # Run command
-        _stdout, stderr, returncode = _run_gh_command(args, repo_path)
+        _stdout, stderr, returncode = await _run_gh_command(args, repo_path)
 
         if returncode != 0:
             return fail(f"❌ Failed to close PR: {stderr}")
 
         return f"✅ Pull request #{pr_number} closed successfully"
 
+    except IdentityRefused as refusal:
+        return refusal.as_failure()
     except Exception as e:
         return fail(f"❌ Close PR error: {str(e)}")
 
 
-def gh_reopen_pr(
+async def gh_reopen_pr(
     repo_path: str,
     pr_number: int,
     comment: str | None = None,
@@ -261,18 +251,20 @@ def gh_reopen_pr(
             args.extend(["--comment", comment])
 
         # Run command
-        _stdout, stderr, returncode = _run_gh_command(args, repo_path)
+        _stdout, stderr, returncode = await _run_gh_command(args, repo_path)
 
         if returncode != 0:
             return fail(f"❌ Failed to reopen PR: {stderr}")
 
         return f"✅ Pull request #{pr_number} reopened successfully"
 
+    except IdentityRefused as refusal:
+        return refusal.as_failure()
     except Exception as e:
         return fail(f"❌ Reopen PR error: {str(e)}")
 
 
-def gh_ready_pr(
+async def gh_ready_pr(
     repo_path: str,
     pr_number: int,
 ) -> str:
@@ -287,12 +279,14 @@ def gh_ready_pr(
         args = ["pr", "ready", str(pr_number)]
 
         # Run command
-        _stdout, stderr, returncode = _run_gh_command(args, repo_path)
+        _stdout, stderr, returncode = await _run_gh_command(args, repo_path)
 
         if returncode != 0:
             return fail(f"❌ Failed to mark PR as ready: {stderr}")
 
         return f"✅ Pull request #{pr_number} marked as ready for review"
 
+    except IdentityRefused as refusal:
+        return refusal.as_failure()
     except Exception as e:
         return fail(f"❌ Ready PR error: {str(e)}")

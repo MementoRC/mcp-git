@@ -1,4 +1,4 @@
-"""Regression tests for resolve_github_token env isolation (#340)."""
+"""resolve_github_token is the non-strict env-only legacy fallback (#340, #362)."""
 
 import os
 from pathlib import Path
@@ -6,11 +6,15 @@ from pathlib import Path
 import git
 import pytest
 
-from mcp_server_git.git import _github_token
 from mcp_server_git.git._github_token import resolve_github_token
 
 REPO_TOKEN = "repo-token-bbbbbbbbbb"
 PROCESS_TOKEN = "env-token-aaaaaaaaaa"
+
+
+@pytest.fixture(autouse=True)
+def no_identity_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MCP_GIT_IDENTITIES", str(tmp_path / "absent.toml"))
 
 
 def _make_repo(path: Path, env_text: str | None = None) -> git.Repo:
@@ -21,13 +25,13 @@ def _make_repo(path: Path, env_text: str | None = None) -> git.Repo:
     return repo
 
 
-def test_resolve_github_token_returns_dotenv_token_when_repo_has_env_file(
+def test_resolve_github_token_ignores_repo_dotenv_when_repo_has_env_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     repo = _make_repo(tmp_path / "repo", f"GITHUB_TOKEN={REPO_TOKEN}\n")
 
-    assert resolve_github_token(repo) == (REPO_TOKEN, ".env")
+    assert resolve_github_token(repo) is None
 
 
 def test_resolve_github_token_leaves_process_env_unchanged_when_repo_has_env_file(
@@ -50,9 +54,20 @@ def test_resolve_github_token_returns_process_token_when_other_repo_had_env_file
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("GITHUB_TOKEN", PROCESS_TOKEN)
-    monkeypatch.setattr(_github_token, "_get_github_token_from_cli", lambda: None)
     repo_a = _make_repo(tmp_path / "a", f"GITHUB_TOKEN={REPO_TOKEN}\n")
     repo_b = _make_repo(tmp_path / "b")
 
-    assert resolve_github_token(repo_a) == (REPO_TOKEN, ".env")
+    assert resolve_github_token(repo_a) == (PROCESS_TOKEN, "env")
     assert resolve_github_token(repo_b) == (PROCESS_TOKEN, "env")
+
+
+def test_resolve_github_token_returns_none_when_strict_and_env_token_planted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = tmp_path / "strict.toml"
+    cfg.write_text("[policy]\nstrict = true\n")
+    monkeypatch.setenv("MCP_GIT_IDENTITIES", str(cfg))
+    monkeypatch.setenv("GITHUB_TOKEN", PROCESS_TOKEN)
+    repo = _make_repo(tmp_path / "repo", f"GITHUB_TOKEN={REPO_TOKEN}\n")
+
+    assert resolve_github_token(repo) is None

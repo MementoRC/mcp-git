@@ -1,68 +1,22 @@
-"""GitHub token discovery (repo .env, GITHUB_TOKEN, GitHub CLI) for push auth."""
+"""Legacy server-token lookup for push auth (non-strict mode only, issue #362).
 
-import logging
+The repo ``.env`` read and the ``gh auth token`` subprocess are gone: neither
+may hand the owner token to an agent. Identity tokens come from the broker
+mapping in ``_push_auth``; this fallback is the ``GITHUB_TOKEN`` environment
+variable, and only while ``[policy] strict`` is off.
+"""
+
 import os
-import subprocess
-from pathlib import Path
 
+from ..identity.policy import is_strict
 from ..utils.git_import import Repo
 
-logger = logging.getLogger(__name__)
-
-CLI_AUTH_TIMEOUT = 10  # seconds for GitHub CLI authentication
-MIN_TOKEN_LENGTH = 10  # minimum length for a valid GitHub token
-
-__all__ = ["_get_github_token_from_cli", "resolve_github_token"]
-
-
-def _get_github_token_from_cli() -> str | None:
-    """Extract token from GitHub CLI if available"""
-    try:
-        logger.debug("🔍 DEBUG: Running 'gh auth token' command...")
-        result = subprocess.run(
-            ["gh", "auth", "token"],
-            capture_output=True,
-            text=True,
-            timeout=CLI_AUTH_TIMEOUT,
-        )
-        # Never log stdout: it is the token itself (#303).
-        logger.debug(f"🔍 DEBUG: gh auth token return code: {result.returncode}")
-        logger.debug(f"🔍 DEBUG: gh auth token stderr: {result.stderr}")
-
-        if result.returncode == 0:
-            token = result.stdout.strip()
-            token_valid = token and len(token) >= MIN_TOKEN_LENGTH
-            logger.debug(
-                f"🔍 DEBUG: Token valid: {token_valid}, length: {len(token) if token else 0}"
-            )
-            return token if token_valid else None
-    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
-        logger.debug(f"🔍 DEBUG: gh command failed: {e}")
-        pass
-    return None
+__all__ = ["resolve_github_token"]
 
 
 def resolve_github_token(repo: Repo) -> tuple[str, str] | None:
-    """Find a GitHub token and its source: repo .env, GITHUB_TOKEN, then gh CLI.
-
-    Returns ``(token, source)`` with source ``".env"``, ``"env"`` or ``"gh"``,
-    or None when no token resolves. The repo .env is only read, never loaded
-    into os.environ, because loading it leaked one repo's token to other
-    repos (#340).
-    """
-    from dotenv import dotenv_values
-
-    repo_env = Path(repo.working_dir) / ".env"
-    if repo_env.exists():
-        logger.info(f"🔍 DEBUG: Reading .env from repository: {repo_env}")
-        token = dotenv_values(repo_env).get("GITHUB_TOKEN")
-        if token:
-            return token, ".env"
-
+    """``(token, "env")`` from ``GITHUB_TOKEN``, or None (always None in strict)."""
+    if is_strict():
+        return None
     token = os.getenv("GITHUB_TOKEN")
-    if token:
-        return token, "env"
-
-    logger.debug("🔍 DEBUG: Attempting GitHub CLI token extraction...")
-    token = _get_github_token_from_cli()
-    return (token, "gh") if token else None
+    return (token, "env") if token else None

@@ -2,8 +2,7 @@
 Characterization tests for git_push on GitHub HTTPS remotes (issue #255).
 
 These paths need a credential/network boundary, so the repo is a mock and the
-only patched collaborator is ``subprocess.run`` (used for both ``gh auth
-token`` and the system-git fallback). The token source is driven through the
+only patched collaborator is ``subprocess.run`` (the system-git fallback). The token source is driven through the
 ``GITHUB_TOKEN`` environment variable. A token push goes through
 ``repo.git(c=[...]).push(...)`` (the per-call credential helper, #303), which
 on the mock is ``repo.git.return_value.push``.
@@ -20,7 +19,6 @@ from mcp_server_git.git._push_auth import TOKEN_ENV_VAR
 from mcp_server_git.git.operations import git_push
 
 URL = "https://github.com/owner/repo.git"
-NO_TOKEN_DEBUG = "GITHUB_TOKEN: NOT SET"
 
 
 @pytest.fixture()
@@ -39,11 +37,9 @@ def _run_result(returncode: int = 0, stdout: str = "", stderr: str = "") -> Magi
 
 
 def _fallback_run(git_result: MagicMock | Exception):
-    """subprocess.run stub: `gh auth token` yields no token, git push -> result."""
+    """subprocess.run stub: the system-git push yields *git_result*."""
 
     def run(cmd: list[str], **_: object) -> MagicMock:
-        if cmd[0] == "gh":
-            return _run_result(returncode=1)
         if isinstance(git_result, Exception):
             raise git_result
         return git_result
@@ -69,18 +65,6 @@ def test_git_push_returns_token_auth_success_when_github_token_set(
     https_repo.remote.return_value.set_url.assert_not_called()
 
 
-def test_git_push_returns_cli_auth_success_when_only_gh_cli_has_token(
-    https_repo: MagicMock,
-) -> None:
-    with patch("subprocess.run", return_value=_run_result(stdout="cli-token-123456\n")):
-        result = git_push(https_repo)
-
-    assert result == (
-        "✅ Successfully pushed main to origin"
-        "\n🔐 Used server GitHub token (GitHub CLI gh auth token)"
-    )
-
-
 def test_git_push_returns_outer_auth_error_without_token_text_when_token_push_fails(
     https_repo: MagicMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -91,28 +75,12 @@ def test_git_push_returns_outer_auth_error_without_token_text_when_token_push_fa
 
     result = git_push(https_repo)
 
-    assert result.startswith(
+    assert result == (
         "❌ Authentication failed. Configure GITHUB_TOKEN environment variable "
         "or GitHub CLI authentication (gh auth login)\n"
-        "🔍 DEBUG [OUTER_EXCEPTION]: GITHUB_TOKEN: SET (length=13), "
+        "🔍 Outer GitPython error: Authentication failed"
     )
-    assert result.endswith("🔍 Outer GitPython error: Authentication failed")
-    assert "tok1" not in result
     https_repo.remote.return_value.set_url.assert_not_called()
-
-
-def test_git_push_returns_outer_auth_error_without_env_token_when_cli_token_push_fails(
-    https_repo: MagicMock,
-) -> None:
-    https_repo.git.return_value.push.side_effect = GitCommandError(
-        "push", 1, stderr="HTTP 401"
-    )
-
-    with patch("subprocess.run", return_value=_run_result(stdout="cli-token-123456\n")):
-        result = git_push(https_repo)
-
-    assert "DEBUG [OUTER_EXCEPTION]: GITHUB_TOKEN: NOT SET, " in result
-    assert result.endswith("🔍 Outer GitPython error: HTTP 401")
 
 
 def test_git_push_returns_exit_code_failure_when_ssh_github_push_reports_401(
@@ -207,12 +175,11 @@ def test_git_push_returns_auth_failure_debug_when_system_git_reports_401(
     with patch("subprocess.run", side_effect=_fallback_run(failed)):
         result = git_push(https_repo)
 
-    assert result.startswith(
+    assert result == (
         "❌ Authentication failed. Configure GITHUB_TOKEN environment variable "
         "or GitHub CLI authentication (gh auth login)\n"
-        f"🔍 DEBUG: {NO_TOKEN_DEBUG}, .env exists: False, working_dir: "
+        "🔍 System git error: fatal: Authentication failed"
     )
-    assert result.endswith("\n🔍 System git error: fatal: Authentication failed")
 
 
 def test_git_push_returns_permission_denied_when_system_git_reports_denied(
