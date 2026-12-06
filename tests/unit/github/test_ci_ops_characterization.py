@@ -718,6 +718,10 @@ def _check(**overrides) -> dict:
 
 
 def _pr_client(checks, checks_status=200, extra=()):
+    # Real check runs have unique ids; the paginator dedupes on them.
+    checks = [
+        {**c, "id": c["id"] + i} if "id" in c else c for i, c in enumerate(checks)
+    ]
     return FakeClient(
         [
             *extra,
@@ -741,7 +745,7 @@ class TestPrChecks:
     @pytest.mark.asyncio
     async def test_pr_checks_returns_failure_when_check_runs_not_200(self):
         result = await _checks(_pr_client([], checks_status=500))
-        assert result == "❌ Failed to get check runs: 500"
+        assert result == "❌ Failed to get check runs: 500 - "
 
     @pytest.mark.asyncio
     async def test_pr_checks_returns_message_when_no_check_runs(self):
@@ -841,7 +845,7 @@ class TestFailingJobs:
     @pytest.mark.asyncio
     async def test_failing_jobs_returns_failure_when_check_runs_not_200(self):
         result = await _failing(_pr_client([], checks_status=502))
-        assert result == "❌ Failed to get check runs: 502"
+        assert result == "❌ Failed to get check runs: 502 - "
 
     @pytest.mark.asyncio
     async def test_failing_jobs_returns_message_when_none_failing(self):

@@ -138,7 +138,9 @@ async def _attach_failure_details(
     logger.debug("Fetching failed jobs...")
     jobs_list, bad_response = await list_run_jobs(client, repo_owner, repo_name, run_id)
     if bad_response is not None:
-        return
+        result["jobs_listing_incomplete"] = True
+        if not jobs_list:
+            return
 
     failed_jobs = _collect_failed_jobs(jobs_list)
     result["failed_jobs"] = failed_jobs
@@ -215,7 +217,6 @@ async def github_await_workflow_completion(
                 poll_count += 1
                 elapsed_time = time.time() - start_time
 
-                # Check for timeout
                 if elapsed_time >= timeout_seconds:
                     # Cleanup any pending operations before timeout
                     logger.info(
@@ -233,7 +234,6 @@ async def github_await_workflow_completion(
                         poll_count,
                     )
 
-                # Get workflow run status
                 logger.debug(f"Poll #{poll_count}: Fetching run status...")
                 run_response = await client.get(
                     f"/repos/{repo_owner}/{repo_name}/actions/runs/{run_id}"
@@ -251,7 +251,6 @@ async def github_await_workflow_completion(
                     f"Poll #{poll_count}: status={run_status}, conclusion={run_conclusion}"
                 )
 
-                # Check if run is complete
                 if run_status == "completed":
                     logger.info(
                         f"Workflow run completed with conclusion: {run_conclusion}"
@@ -261,7 +260,6 @@ async def github_await_workflow_completion(
                         client, run_data, repo_owner, repo_name, run_id
                     )
 
-                # Not complete yet, wait before next poll
                 logger.debug(
                     f"Workflow still {run_status}, waiting {poll_interval_seconds}s before next poll..."
                 )
@@ -354,7 +352,6 @@ async def github_get_job_logs(
                 return selected
             job_id = selected
 
-            # First get job details for context
             job_response = await client.get(
                 f"/repos/{repo_owner}/{repo_name}/actions/jobs/{job_id}"
             )
@@ -376,7 +373,6 @@ async def github_get_job_logs(
             if logs_error is not None:
                 return _logs_error_result(output, logs_error)
 
-            # Get logs as text
             logs_text = await logs_response.text()
 
             if not logs_text.strip():

@@ -99,10 +99,12 @@ async def github_get_workflow_run(
             jobs, bad_response = await list_run_jobs(
                 client, repo_owner, repo_name, run_id
             )
-            if bad_response is None and jobs:
+            if jobs:
                 output.append("\nJobs:")
                 for job in jobs:
                     output.extend(_job_lines(job))
+                if bad_response is not None:
+                    output.append("⚠️ Job list incomplete; later jobs are not shown.")
                 if include_logs:
                     output.extend(
                         await failed_job_logs_lines(repo_owner, repo_name, jobs)

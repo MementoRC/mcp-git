@@ -167,7 +167,50 @@ async def test_fetch_check_runs_returns_failure_when_http_error():
 
     result = await fetch_check_runs(Broken(), "o", "r", _SHA)
 
-    assert result == "❌ Failed to get check runs: 502"
+    assert result == "❌ Failed to get check runs: 502 - "
+
+
+@pytest.mark.asyncio
+async def test_fetch_check_runs_includes_body_in_failure_when_rate_limited():
+    class Limited:
+        async def get(self, endpoint, **kwargs):
+            return FakeResponse(403, text="API rate limit exceeded")
+
+    result = await fetch_check_runs(Limited(), "o", "r", _SHA)
+
+    assert isinstance(result, ToolFailure)
+    assert "403 - API rate limit exceeded" in result
+
+
+@pytest.mark.asyncio
+async def test_fetch_check_runs_fails_when_empty_page_before_total_count():
+    class Shrinking:
+        async def get(self, endpoint, **kwargs):
+            page = kwargs["params"]["page"]
+            batch = _runs(100) if page == 1 else []
+            return FakeResponse(200, {"total_count": 150, "check_runs": batch})
+
+    result = await fetch_check_runs(Shrinking(), "o", "r", _SHA)
+
+    assert isinstance(result, ToolFailure)
+    assert "collected 100 of 150" in result
+
+
+@pytest.mark.asyncio
+async def test_fetch_check_runs_fails_when_shifted_page_repeats_a_run():
+    class Shifted:
+        async def get(self, endpoint, **kwargs):
+            page = kwargs["params"]["page"]
+            # page 2 repeats run 99 (a run was inserted ahead), omits run 100
+            batch = {1: _runs(100), 2: [_run(99)] + [_run(i) for i in range(101, 150)]}
+            return FakeResponse(
+                200, {"total_count": 150, "check_runs": batch.get(page, [])}
+            )
+
+    result = await fetch_check_runs(Shifted(), "o", "r", _SHA)
+
+    assert isinstance(result, ToolFailure)
+    assert "retry" in result
 
 
 # --------------------------------------------------------------------------
@@ -183,6 +226,18 @@ async def test_github_get_pr_checks_lists_run_from_page_two_when_101_runs():
 
     assert "Branch Policy" in result
     assert "101 check runs" in result
+
+
+@pytest.mark.asyncio
+async def test_github_get_pr_checks_counts_filtered_runs_when_conclusion_given():
+    runs = [_run(0, "failure"), _run(1), _run(2)]
+
+    result = await _tool(
+        github_get_pr_checks, PagedClient(runs), 5, conclusion="failure"
+    )
+
+    assert "1 check runs" in result
+    assert "3 check runs" not in result
 
 
 @pytest.mark.asyncio
@@ -252,3 +307,33 @@ async def test_attach_failure_details_lists_failed_job_from_page_two_when_101_jo
 
     assert [j["name"] for j in result["failed_jobs"]] == ["late-fail"]
     assert client.pages_for("/jobs") == [1, 2]
+
+
+@pytest.mark.asyncio
+async def test_attach_failure_details_flags_incomplete_when_job_pages_exceed_cap():
+    jobs = [_job(i) for i in range(2000)] + [_job(2000, "failure", "late-fail")]
+    result: dict = {}
+
+    await ci_logs._attach_failure_details(PagedClient(jobs=jobs), result, "o", "r", 7)
+
+    assert result["jobs_listing_incomplete"] is True
+    assert result["failed_jobs"] == []
+
+
+@pytest.mark.asyncio
+async def test_attach_failure_details_keeps_fetched_jobs_when_later_page_errors():
+    class FailsOnPageTwo(PagedClient):
+        async def get(self, endpoint, **kwargs):
+            if kwargs["params"]["page"] == 2:
+                return FakeResponse(502)
+            return await super().get(endpoint, **kwargs)
+
+    jobs = [_job(0, "failure", "early-fail")] + [_job(i) for i in range(1, 150)]
+    result: dict = {}
+
+    await ci_logs._attach_failure_details(
+        FailsOnPageTwo(jobs=jobs), result, "o", "r", 7
+    )
+
+    assert result["jobs_listing_incomplete"] is True
+    assert [j["name"] for j in result["failed_jobs"]] == ["early-fail"]

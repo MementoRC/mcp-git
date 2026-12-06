@@ -97,7 +97,7 @@ async def github_get_pr_checks(
 
             output = [
                 f"Check runs for PR #{pr_number} (commit {head_sha[:8]}): "
-                f"{runs_count_line(len(fetched))}\n"
+                f"{runs_count_line(len(check_runs))}\n"
             ]
 
             for run in check_runs:

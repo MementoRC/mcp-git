@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from mcp_server_git.github._failures import http_failure
 from mcp_server_git.utils.tool_failure import ToolFailure, fail
 
 __all__ = ["MAX_PAGES", "fetch_check_runs", "runs_count_line"]
@@ -33,21 +34,29 @@ async def fetch_check_runs(
     """
     endpoint = f"/repos/{repo_owner}/{repo_name}/commits/{sha}/check-runs"
     params = {k: v for k, v in filters.items() if v}
-    runs: list[dict[str, Any]] = []
+    runs: dict[Any, dict[str, Any]] = {}
     for page in range(1, MAX_PAGES + 1):
         response = await client.get(
             endpoint, params={**params, "per_page": _PER_PAGE, "page": page}
         )
         if response.status != 200:
-            return fail(f"❌ Failed to get check runs: {response.status}")
+            return await http_failure("get check runs", response)
         data = await response.json()
         batch = data.get("check_runs", [])
-        runs.extend(batch)
+        for run in batch:
+            # Keyed by id: a page boundary shifted by concurrent changes
+            # repeats a run instead of counting it twice.
+            runs.setdefault(run.get("id", object()), run)
         total = data.get("total_count")
-        if not batch or (total is None and len(batch) < _PER_PAGE):
-            return runs
         if total is not None and len(runs) >= total:
-            return runs
+            return list(runs.values())
+        if not batch or (total is None and len(batch) < _PER_PAGE):
+            if total is not None:
+                return fail(
+                    f"❌ Check runs listing inconsistent: collected {len(runs)} "
+                    f"of {total}; the list changed while paging, retry."
+                )
+            return list(runs.values())
     return fail(
         f"❌ Check runs exceed {MAX_PAGES} pages of {_PER_PAGE}; "
         "refusing to return a truncated list."

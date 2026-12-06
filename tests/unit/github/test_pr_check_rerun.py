@@ -114,7 +114,7 @@ async def test_github_rerun_failed_pr_checks_resolves_run_via_job_when_url_unpar
 @pytest.mark.asyncio
 async def test_github_rerun_failed_pr_checks_follows_pagination_when_more_pages_exist():
     page1 = [_actions_check(i, conclusion="success") for i in range(100)]
-    page2 = [_azure_check(20)]
+    page2 = [_azure_check(200)]
     client = _client(
         [],
         {
@@ -129,7 +129,7 @@ async def test_github_rerun_failed_pr_checks_follows_pagination_when_more_pages_
 
     pages = [kw["params"]["page"] for m, ep, kw in client.calls if (m, ep) == CHECKS]
     assert pages == [1, 2]
-    assert client.posts() == [(f"{CHECK}/20/rerequest", {"json": {}})]
+    assert client.posts() == [(f"{CHECK}/200/rerequest", {"json": {}})]
 
 
 @pytest.mark.asyncio
