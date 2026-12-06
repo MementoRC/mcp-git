@@ -605,6 +605,27 @@ class GitHubUpdateForkPrApproval(BaseModel):
     ]
 
 
+class GitHubListActionsPolicies(BaseModel):
+    """Read-only: list Actions workflow execution policies.
+
+    Target is either repo_owner + repo_name, or org (exactly one).
+    """
+
+    repo_owner: str | None = None
+    repo_name: str | None = None
+    org: str | None = None
+    has_parents: bool = True
+
+
+class GitHubGetActionsPolicy(BaseModel):
+    """Read-only: get one Actions workflow execution policy by id."""
+
+    policy_id: int
+    repo_owner: str | None = None
+    repo_name: str | None = None
+    org: str | None = None
+
+
 class GitHubGetAllowedActions(BaseModel):
     """Model for fetching allowed actions for a repository."""
 

@@ -65,15 +65,21 @@ class GitHubClient:
         endpoint: str,
         *,
         accept: str = "application/vnd.github.v3+json",
+        api_version: str | None = None,
         **kwargs,
     ) -> aiohttp.ClientResponse:
-        """Make GET request to GitHub API"""
+        """Make GET request to GitHub API.
+
+        ``api_version`` sets X-GitHub-Api-Version for this request only.
+        """
         url = f"{self.base_url}/{endpoint.lstrip('/')}"
         headers = {
             "Authorization": f"Bearer {self.token}",
             "Accept": accept,
             "User-Agent": "MCP-Git-Server/1.1.0",
         }
+        if api_version:
+            headers["X-GitHub-Api-Version"] = api_version
 
         return await self.session.get(url, headers=headers, **kwargs)
 

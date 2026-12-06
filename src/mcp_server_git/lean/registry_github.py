@@ -26,6 +26,7 @@ from ..github.models import (
     GitHubEnableRequiredSignatures,
     GitHubEnableVulnerabilityAlerts,
     GitHubGetActionsPermissions,
+    GitHubGetActionsPolicy,
     GitHubGetAutomatedSecurityFixes,
     GitHubGetBranchProtection,
     GitHubGetBranchRules,
@@ -50,6 +51,7 @@ from ..github.models import (
     GitHubGetVulnerabilityAlerts,
     GitHubGetWorkflowPermissions,
     GitHubGetWorkflowRun,
+    GitHubListActionsPolicies,
     GitHubListCodeScanningAlerts,
     GitHubListCodeScanningAnalyses,
     GitHubListIssues,
@@ -94,6 +96,15 @@ _FORK_PR_APPROVAL_KEYWORDS = (
     "first-time contributor",
     "workflow approval",
     "actions approval",
+)
+_ACTIONS_POLICY_KEYWORDS = (
+    "actions policy",
+    "actions policies",
+    "workflow execution protection",
+    "restrict events",
+    "pull_request_target",
+    "allowed events",
+    "policies",
 )
 
 
@@ -386,6 +397,24 @@ def _register_github_tools(interface: Any, github_service: Any):
             schema=GitHubUpdateActionsPermissions.model_json_schema(),
             domain="github",
             complexity="comprehensive",
+        ),
+        ToolDefinition(
+            name="github_list_actions_policies",
+            implementation=github_ops.github_list_actions_policies,
+            description="Read-only: list GitHub Actions workflow execution policies for a repository (repo_owner+repo_name) or an organization (org); one compact line per policy with enforcement, rules and conditions",
+            schema=GitHubListActionsPolicies.model_json_schema(),
+            domain="github",
+            complexity="focused",
+            keywords=_ACTIONS_POLICY_KEYWORDS,
+        ),
+        ToolDefinition(
+            name="github_get_actions_policy",
+            implementation=github_ops.github_get_actions_policy,
+            description="Read-only: get one GitHub Actions workflow execution policy by policy_id for a repository (repo_owner+repo_name) or an organization (org), with all rules and conditions",
+            schema=GitHubGetActionsPolicy.model_json_schema(),
+            domain="github",
+            complexity="focused",
+            keywords=_ACTIONS_POLICY_KEYWORDS,
         ),
         ToolDefinition(
             name="github_get_fork_pr_approval",

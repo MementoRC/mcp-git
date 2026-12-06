@@ -10,6 +10,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from mcp_server_git.github._failures import http_failure
+from mcp_server_git.github.actions_policies import (
+    github_get_actions_policy,
+    github_list_actions_policies,
+)
 from mcp_server_git.github.check_markers import enabled_line
 from mcp_server_git.github.fork_pr_approval import (
     github_get_fork_pr_approval,
@@ -62,7 +66,13 @@ def github_client():
     client.get = AsyncMock(return_value=_response(404))
     patches = [
         patch(f"mcp_server_git.github.{module}.github_client_context")
-        for module in ("security", "permissions", "fork_pr_approval", "scanning")
+        for module in (
+            "security",
+            "permissions",
+            "fork_pr_approval",
+            "scanning",
+            "actions_policies",
+        )
     ]
     for p in patches:
         p.start().return_value.__aenter__.return_value = client
@@ -191,6 +201,26 @@ async def test_github_update_fork_pr_approval_returns_tool_failure_when_input_in
 
     assert isinstance(result, ToolFailure)
     assert result.startswith("❌ approval_policy must be one of")
+
+
+@pytest.mark.asyncio
+async def test_github_list_actions_policies_returns_tool_failure_when_repo_is_404(
+    github_client,
+):
+    result = await github_list_actions_policies("owner", "repo")
+
+    assert isinstance(result, ToolFailure)
+    assert "HTTP 404" in result
+
+
+@pytest.mark.asyncio
+async def test_github_get_actions_policy_returns_tool_failure_when_target_invalid(
+    github_client,
+):
+    result = await github_get_actions_policy(1)
+
+    assert isinstance(result, ToolFailure)
+    assert result.startswith("❌ Provide either repo_owner+repo_name or org")
 
 
 @pytest.mark.asyncio
