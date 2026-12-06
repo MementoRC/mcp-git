@@ -1,9 +1,9 @@
 """Pydantic models for GitHub API tools"""
 
 import re
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # ============================================================================
 # Validation Constants
@@ -603,6 +603,42 @@ class GitHubUpdateForkPrApproval(BaseModel):
         "first_time_contributors",
         "all_external_contributors",
     ]
+
+
+_NO_REPO_FIELDS: dict[str, Any] = {
+    "anyOf": [{"required": ["repo_owner"]}, {"required": ["repo_name"]}]
+}
+_POLICY_TARGET_SCHEMA: dict[str, Any] = {
+    "oneOf": [
+        {"required": ["org"], "not": _NO_REPO_FIELDS},
+        {"required": ["repo_owner", "repo_name"], "not": {"required": ["org"]}},
+    ]
+}
+
+
+class GitHubListActionsPolicies(BaseModel):
+    """Read-only: list Actions workflow execution policies.
+
+    Target is either repo_owner + repo_name, or org (exactly one).
+    """
+
+    model_config = ConfigDict(json_schema_extra=_POLICY_TARGET_SCHEMA)
+
+    repo_owner: str | None = None
+    repo_name: str | None = None
+    org: str | None = None
+    has_parents: bool = True
+
+
+class GitHubGetActionsPolicy(BaseModel):
+    """Read-only: get one Actions workflow execution policy by id."""
+
+    model_config = ConfigDict(json_schema_extra=_POLICY_TARGET_SCHEMA)
+
+    policy_id: int
+    repo_owner: str | None = None
+    repo_name: str | None = None
+    org: str | None = None
 
 
 class GitHubGetAllowedActions(BaseModel):
