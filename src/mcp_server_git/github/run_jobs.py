@@ -11,10 +11,23 @@ _JOBS_PER_PAGE = 100
 _MAX_JOB_PAGES = 20
 
 
+class TruncatedJobs:
+    """Response-like marker: the job listing hit the page cap while still full."""
+
+    status = "truncated"
+
+    async def text(self) -> str:
+        return f"more than {_MAX_JOB_PAGES * _JOBS_PER_PAGE} jobs; listing is partial"
+
+
 async def list_run_jobs(
     client: Any, repo_owner: str, repo_name: str, run_id: int | None
 ) -> tuple[list[dict], Any]:
-    """All jobs of a run across pages; returns (jobs, bad_response_or_None)."""
+    """All jobs of a run across pages; returns (jobs, bad_response_or_None).
+
+    The second item is a ``TruncatedJobs`` marker when the page cap was reached
+    with a full last page, so a partial list is never presented as complete.
+    """
     jobs: list[dict] = []
     for page in range(1, _MAX_JOB_PAGES + 1):
         response = await client.get(
@@ -26,8 +39,8 @@ async def list_run_jobs(
         page_jobs = (await response.json()).get("jobs", [])
         jobs.extend(page_jobs)
         if len(page_jobs) < _JOBS_PER_PAGE:
-            break
-    return jobs, None
+            return jobs, None
+    return jobs, TruncatedJobs()
 
 
 async def select_job_id(
