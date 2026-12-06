@@ -242,6 +242,70 @@ async def test_get_returns_full_policy_when_both_rule_types_and_org_conditions(
 
 
 @pytest.mark.asyncio
+async def test_get_returns_workflow_path_include_exclude_when_condition_set(install):
+    policy = _policy(
+        conditions={"workflow_path": {"include": ["a.yml"], "exclude": ["b.yml"]}}
+    )
+    install(FakeResponse(200, policy))
+
+    result = await github_get_actions_policy(1, "o", "r")
+
+    assert "workflow_path +[a.yml] -[b.yml]" in result
+
+
+@pytest.mark.asyncio
+async def test_get_returns_repository_name_all_fields_when_condition_set(install):
+    policy = _policy(
+        conditions={
+            "repository_name": {"include": ["x*"], "exclude": ["y"], "protected": False}
+        }
+    )
+    install(FakeResponse(200, policy))
+
+    result = await github_get_actions_policy(1, org="acme")
+
+    assert "repository_name +[x*] -[y] protected=false" in result
+
+
+@pytest.mark.asyncio
+async def test_get_returns_repository_ids_when_condition_set(install):
+    policy = _policy(conditions={"repository_id": {"repository_ids": [11, 22]}})
+    install(FakeResponse(200, policy))
+
+    result = await github_get_actions_policy(1, org="acme")
+
+    assert "repository_id ids=[11,22]" in result
+
+
+@pytest.mark.asyncio
+async def test_get_returns_repository_property_fields_when_condition_set(install):
+    policy = _policy(
+        conditions={
+            "repository_property": {
+                "include": [
+                    {
+                        "name": "env",
+                        "property_values": ["prod", "dev"],
+                        "source": "custom",
+                    }
+                ],
+                "exclude": [
+                    {"name": "tier", "property_values": ["3"], "source": "system"}
+                ],
+            }
+        }
+    )
+    install(FakeResponse(200, policy))
+
+    result = await github_get_actions_policy(1, org="acme")
+
+    assert (
+        "repository_property +[env=[prod,dev] source=custom]"
+        " -[tier=[3] source=system]" in result
+    )
+
+
+@pytest.mark.asyncio
 async def test_list_returns_caveat_when_events_rule_present(install):
     install(_page(1, 1))
 

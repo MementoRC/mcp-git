@@ -67,15 +67,29 @@ def _list_summary(value: Any) -> str:
     return ",".join(i if isinstance(i, str) else json.dumps(i) for i in items)
 
 
+def _property_item(item: Any) -> str:
+    """Render a repository_property entry as name=[values] source=<src>."""
+    if not isinstance(item, dict):
+        return item if isinstance(item, str) else json.dumps(item)
+    values = item.get("property_values")
+    text = f"{item.get('name')}=[{_list_summary(values)}]"
+    if item.get("source") is not None:
+        text += f" source={item['source']}"
+    return text
+
+
+def _property_list(value: Any) -> str:
+    items = value if isinstance(value, list) else []
+    return "; ".join(_property_item(i) for i in items)
+
+
 def _condition_summary(name: str, cond: Any) -> str:
     if not isinstance(cond, dict):
         return f"{name} {cond!r}"
     if "repository_ids" in cond:
         return f"{name} ids=[{_list_summary(cond['repository_ids'])}]"
-    text = (
-        f"{name} +[{_list_summary(cond.get('include'))}]"
-        f" -[{_list_summary(cond.get('exclude'))}]"
-    )
+    render = _property_list if name == "repository_property" else _list_summary
+    text = f"{name} +[{render(cond.get('include'))}] -[{render(cond.get('exclude'))}]"
     if cond.get("protected") is not None:
         text += f" protected={str(bool(cond['protected'])).lower()}"
     return text
