@@ -27,6 +27,15 @@ def use_identity(identity: RepoIdentity | None) -> Iterator[None]:
         current_identity.reset(token)
 
 
+def _owner_only_label(parameters: dict[str, Any]) -> str | None:
+    """Owner for owner-level calls: ``owner`` + ``owner_type``, or a bare ``org``."""
+    owner = parameters.get("owner")
+    if isinstance(owner, str) and "owner_type" in parameters:
+        return owner
+    org = parameters.get("org")
+    return org if isinstance(org, str) and org else None
+
+
 @contextmanager
 def identity_scope(parameters: dict[str, Any]) -> Iterator[None]:
     """Activate the identity mapped to ``repo_owner``/``repo_name``, if any.
@@ -40,14 +49,11 @@ def identity_scope(parameters: dict[str, Any]) -> Iterator[None]:
     label = f"{owner}/{name}"
     if isinstance(owner, str) and isinstance(name, str):
         identity = identity_for_slug(label)
-    elif (
-        owner is None
-        and name is None
-        and isinstance(parameters.get("owner"), str)
-        and "owner_type" in parameters
-    ):
-        label = parameters["owner"]
-        identity = identity_for_owner(label)
+    elif owner is None and name is None:
+        owner_label = _owner_only_label(parameters)
+        if owner_label is not None:
+            label = owner_label
+            identity = identity_for_owner(label)
     if identity is None:
         yield
         return

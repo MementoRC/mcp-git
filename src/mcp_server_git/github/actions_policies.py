@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any
@@ -18,6 +19,11 @@ API_VERSION = "2026-03-10"
 ACCEPT = "application/vnd.github+json"
 MAX_PAGES = 10
 _PER_PAGE = 100
+LIST_TIMEOUT_S = 60.0
+ALLOW_LIST_CAVEAT = (
+    "note: restrict_action_events appears to be an allow-list and may block "
+    "other events for matched workflows; verify before relying on it."
+)
 
 
 def _target(
@@ -105,6 +111,20 @@ def _policy_line(policy: dict[str, Any]) -> str:
     )
 
 
+def _actor_line(actor: Any) -> str:
+    if not isinstance(actor, dict):
+        return f"    actor {actor!r}"
+    actor_id = actor.get("actor_id", actor.get("id"))
+    actor_type = actor.get("actor_type", actor.get("type"))
+    return f"    actor id={actor_id} type={actor_type}"
+
+
+def _has_events_rule(policy: dict[str, Any]) -> bool:
+    return any(
+        r.get("type") == "restrict_action_events" for r in policy.get("rules") or []
+    )
+
+
 def _format_policy(policy: dict[str, Any], label: str) -> str:
     lines = [
         f"Actions policy {policy.get('id')} for {label}:",
@@ -124,8 +144,26 @@ def _format_policy(policy: dict[str, Any], label: str) -> str:
         lines.append(f"  {_rule_summary(rule)}")
         params = rule.get("parameters") or {}
         for actor in params.get("allowed_actors") or []:
-            lines.append(f"    actor id={actor.get('id')} type={actor.get('type')}")
+            lines.append(_actor_line(actor))
+    if _has_events_rule(policy):
+        lines.append(ALLOW_LIST_CAVEAT)
     return "\n".join(lines)
+
+
+def _page_outcome(
+    items: list[dict[str, Any]], batch: list[Any], total: Any, label: str
+) -> list[dict[str, Any]] | ToolFailure | None:
+    """items when complete, a failure when stuck short of total, else None (go on)."""
+    if not isinstance(total, int):
+        return items if len(batch) < _PER_PAGE else None
+    if len(items) >= total:
+        return items
+    if not batch:
+        return fail(
+            f"❌ Actions policies incomplete: got {len(items)} of {total} "
+            f"for {label}; refusing to report a partial list."
+        )
+    return None
 
 
 async def _fetch_all(
@@ -152,9 +190,9 @@ async def _fetch_all(
         if not isinstance(batch, list):
             return fail(f"❌ Unexpected response shape from {endpoint}: no policies")
         items.extend(batch)
-        total = data.get("total_count", len(items))
-        if len(items) >= total or len(batch) < _PER_PAGE:
-            return items
+        done = _page_outcome(items, batch, data.get("total_count"), label)
+        if done is not None:
+            return done
     return fail(f"❌ Actions policies exceed {MAX_PAGES} pages; refusing to truncate.")
 
 
@@ -171,7 +209,14 @@ async def github_list_actions_policies(
     endpoint, label = target
     try:
         async with github_client_context() as client:
-            policies = await _fetch_all(client, endpoint, label, has_parents)
+            policies = await asyncio.wait_for(
+                _fetch_all(client, endpoint, label, has_parents), LIST_TIMEOUT_S
+            )
+    except TimeoutError:
+        return fail(
+            f"❌ Listing Actions policies for {label} timed out "
+            f"after {LIST_TIMEOUT_S:.0f}s"
+        )
     except ValueError as auth_error:
         return fail(f"❌ {auth_error}")
     except ConnectionError as conn_error:
@@ -182,7 +227,10 @@ async def github_list_actions_policies(
     if isinstance(policies, ToolFailure):
         return policies
     header = f"{len(policies)} policies for {label}"
-    return "\n".join([header, *(_policy_line(p) for p in policies)])
+    lines = [header, *(_policy_line(p) for p in policies)]
+    if any(_has_events_rule(p) for p in policies):
+        lines.append(ALLOW_LIST_CAVEAT)
+    return "\n".join(lines)
 
 
 async def github_get_actions_policy(

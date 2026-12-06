@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from typing import Any
 
 import pytest
 
-from mcp_server_git.github import actions_policies
+from mcp_server_git.github import actions_policies, models
 from mcp_server_git.github.actions_policies import (
     MAX_PAGES,
     github_get_actions_policy,
@@ -220,7 +221,9 @@ async def test_get_returns_full_policy_when_both_rule_types_and_org_conditions(
             },
             {
                 "type": "restrict_actions_actors",
-                "parameters": {"allowed_actors": [{"id": 4, "type": "User"}]},
+                "parameters": {
+                    "allowed_actors": [{"actor_id": 4, "actor_type": "User"}]
+                },
             },
         ],
     )
@@ -235,6 +238,87 @@ async def test_get_returns_full_policy_when_both_rule_types_and_org_conditions(
     assert "restrict_actions_actors: 1 actors" in result
     assert "actor id=4 type=User" in result
     assert "enforcement: active" in result
+    assert actions_policies.ALLOW_LIST_CAVEAT in result
+
+
+@pytest.mark.asyncio
+async def test_list_returns_caveat_when_events_rule_present(install):
+    install(_page(1, 1))
+
+    result = await github_list_actions_policies(org="acme")
+
+    assert result.splitlines()[-1] == actions_policies.ALLOW_LIST_CAVEAT
+
+
+@pytest.mark.asyncio
+async def test_list_returns_no_caveat_when_no_events_rule(install):
+    install(FakeResponse(200, {"total_count": 1, "policies": [_policy(1, rules=[])]}))
+
+    result = await github_list_actions_policies(org="acme")
+
+    assert actions_policies.ALLOW_LIST_CAVEAT not in result
+
+
+@pytest.mark.asyncio
+async def test_list_continues_when_short_page_but_total_larger(install):
+    client = install(_page(50, 80), _page(30, 80, start=51))
+
+    result = await github_list_actions_policies(org="acme")
+
+    assert result.splitlines()[0] == "80 policies for org acme"
+    assert len(client.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_list_returns_failure_when_empty_page_but_total_larger(install):
+    install(_page(50, 80), _page(0, 80))
+
+    result = await github_list_actions_policies(org="acme")
+
+    assert isinstance(result, ToolFailure)
+    assert "incomplete" in result
+
+
+@pytest.mark.asyncio
+async def test_list_stops_at_short_page_when_total_missing(install):
+    body = {"policies": [_policy(1)]}
+    client = install(FakeResponse(200, body))
+
+    result = await github_list_actions_policies(org="acme")
+
+    assert result.splitlines()[0] == "1 policies for org acme"
+    assert len(client.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_list_returns_failure_when_deadline_exceeded(install, monkeypatch):
+    class SlowClient:
+        async def get(self, endpoint: str, **kwargs: Any) -> FakeResponse:
+            await asyncio.sleep(1)
+            return _page(1, 1)
+
+    @asynccontextmanager
+    async def ctx():
+        yield SlowClient()
+
+    monkeypatch.setattr(actions_policies, "github_client_context", ctx)
+    monkeypatch.setattr(actions_policies, "LIST_TIMEOUT_S", 0.01)
+
+    result = await github_list_actions_policies(org="acme")
+
+    assert isinstance(result, ToolFailure)
+    assert "timed out" in result
+
+
+@pytest.mark.parametrize(
+    "model", [models.GitHubListActionsPolicies, models.GitHubGetActionsPolicy]
+)
+def test_schema_requires_exactly_one_target_when_published(model):
+    schema = model.model_json_schema()
+
+    assert len(schema["oneOf"]) == 2
+    assert schema["oneOf"][0]["required"] == ["org"]
+    assert schema["oneOf"][1]["required"] == ["repo_owner", "repo_name"]
 
 
 @pytest.mark.asyncio

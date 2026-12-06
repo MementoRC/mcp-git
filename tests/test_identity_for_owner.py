@@ -28,6 +28,24 @@ def _config(tmp_path, monkeypatch, entries: dict[str, dict]) -> None:
     monkeypatch.setenv("MCP_GIT_IDENTITIES", str(cfg))
 
 
+def test_identity_scope_activates_owner_identity_when_org_param(tmp_path, monkeypatch):
+    _config(tmp_path, monkeypatch, {"a": {"owners": ["acme"]}})
+
+    with identity_scope({"org": "ACME"}):
+        active = current_identity.get()
+
+    assert active is not None and active.token == TOKEN_A
+
+
+def test_identity_scope_stays_inactive_when_org_and_repo_params(tmp_path, monkeypatch):
+    _config(tmp_path, monkeypatch, {"a": {"owners": ["acme"]}})
+
+    with identity_scope({"org": "acme", "repo_owner": "o"}):
+        active = current_identity.get()
+
+    assert active is None
+
+
 def test_identity_for_owner_returns_none_when_only_repo_mapped(tmp_path, monkeypatch):
     _config(tmp_path, monkeypatch, {"a": {"repos": ["MementoRC/roth_planner"]}})
 
