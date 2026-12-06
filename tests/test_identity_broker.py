@@ -294,3 +294,40 @@ def test_github_client_context_uses_env_token_when_non_strict_and_unmapped(
             return client.token
 
     assert asyncio.run(run()) == ENV_TOKEN
+
+
+def test_resolve_raises_identity_unavailable_when_repo_mapped_to_two_identities(
+    tmp_path, monkeypatch
+):
+    a, b = _env_file(tmp_path, "a", REPO_TOKEN), _env_file(tmp_path, "b", OWNER_TOKEN)
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        f'[identities.a]\nenv_file = "{a}"\nrepos = ["acme/pilot"]\n'
+        f'[identities.b]\nenv_file = "{b}"\nrepos = ["Acme/Pilot"]\n',
+    )
+    with pytest.raises(IdentityRefused, match="listed under both identities"):
+        asyncio.run(resolve("acme/pilot"))
+
+
+def test_get_github_client_uses_owner_identity_when_strict_and_owner_mapped(
+    tmp_path, monkeypatch, planted_env_token
+):
+    owner = _env_file(tmp_path, "owner", OWNER_TOKEN)
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        f'[policy]\nstrict = true\n[identities.o]\nenv_file = "{owner}"\n'
+        'owners = ["acme"]\n',
+    )
+    init_policy()
+
+    async def run() -> str | None:
+        with identity_scope({"repo_owner": "acme", "repo_name": "x"}):
+            client = get_github_client()
+            assert client is not None
+            token = client.token
+            await client.session.close()
+            return token
+
+    assert asyncio.run(run()) == OWNER_TOKEN

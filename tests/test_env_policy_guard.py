@@ -56,12 +56,30 @@ def _classify(name: str) -> str | None:
     return None
 
 
+def _aliases(tree: ast.AST) -> dict[str, str]:
+    """Map ``import x as y`` aliases to the real module name."""
+    return {
+        a.asname: a.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for a in node.names
+        if a.asname
+    }
+
+
+def _resolve_alias(name: str, aliases: dict[str, str]) -> str:
+    head, dot, rest = name.partition(".")
+    return f"{aliases.get(head, head)}{dot}{rest}"
+
+
 def _scan() -> tuple[list[tuple[str, str, bool]], list[str]]:
     sites: list[tuple[str, str, bool]] = []
     bad_imports: list[str] = []
     for path in sorted(SRC.rglob("*.py")):
         rel = path.relative_to(SRC).as_posix()
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        aliases = _aliases(tree)
+        for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.module in {
                 "subprocess",
                 "os",
@@ -70,12 +88,21 @@ def _scan() -> tuple[list[tuple[str, str, bool]], list[str]]:
                 if names & (SUBPROCESS_FUNCS | OS_FUNCS):
                     bad_imports.append(f"{rel}: from {node.module} import {names}")
             if isinstance(node, ast.Call) and (name := _callee(node)):
+                name = _resolve_alias(name, aliases)
                 kind = _classify(name)
                 if kind:
                     sites.append(
                         (rel, name, kind == "subprocess" and _uses_builder(node))
                     )
     return sites, bad_imports
+
+
+def test_resolve_alias_maps_aliased_subprocess_to_real_module_when_imported_as():
+    tree = ast.parse("import subprocess as sp\nsp.run(['x'])\n")
+    call = next(n for n in ast.walk(tree) if isinstance(n, ast.Call))
+    name = _resolve_alias(_callee(call) or "", _aliases(tree))
+    assert name == "subprocess.run"
+    assert _classify(name) == "subprocess"
 
 
 def test_scan_finds_known_sites_when_walking_source_tree():

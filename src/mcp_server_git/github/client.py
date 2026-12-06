@@ -10,8 +10,14 @@ from typing import Any
 import aiohttp
 
 from ..identity import current_identity, current_target
-from ..identity.broker import resolve, strict_refusal
+from ..identity.broker import (
+    LEGACY_IDENTITY,
+    identity_for_target,
+    resolve,
+    strict_refusal,
+)
 from ..identity.policy import is_strict
+from ..identity.refusal import IDENTITY_UNAVAILABLE, IdentityRefused
 from .graphql_errors import summarize_graphql_errors
 
 logger = logging.getLogger(__name__)
@@ -190,7 +196,11 @@ def get_github_client() -> GitHubClient | None:
         logger.info("GitHub API client using identity %s", identity.name)
         return _client_for(identity.token)
     if is_strict():
-        raise strict_refusal(current_target.get())
+        target = current_target.get()
+        mapped = identity_for_target(target)
+        if mapped is None or not mapped.token:
+            raise strict_refusal(target)
+        return _client_for(mapped.token)
     token = os.getenv("GITHUB_TOKEN")
     if not token:
         logger.error("No GitHub token configured (GITHUB_TOKEN)")
@@ -209,6 +219,13 @@ async def github_client_context():
     try:
         credential = await resolve(current_target.get())
         client = _client_for(credential.token)
+        if not client and credential.identity != LEGACY_IDENTITY:
+            raise IdentityRefused(
+                IDENTITY_UNAVAILABLE,
+                current_target.get(),
+                credential.identity,
+                "Token has an unsupported format. Fix the identity env file.",
+            )
         if not client:
             raise ValueError(
                 "GitHub token not configured. Set GITHUB_TOKEN environment variable."

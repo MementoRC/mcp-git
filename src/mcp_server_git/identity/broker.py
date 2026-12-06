@@ -18,7 +18,7 @@ from .credential import Credential
 from .policy import is_strict
 from .refusal import NO_AGENT_IDENTITY, IdentityRefused, unavailable
 
-__all__ = ["resolve", "strict_refusal"]
+__all__ = ["identity_for_target", "resolve", "strict_refusal"]
 
 LEGACY_IDENTITY = "legacy-env"
 _NO_TOKEN_HINT = "GitHub token not configured. Set GITHUB_TOKEN environment variable."
@@ -40,7 +40,12 @@ def _mapped(target: str | None) -> RepoIdentity | None:
     return identity_for_slug(target) or identity_for_owner(target.split("/", 1)[0])
 
 
-def _identity_for(target: str | None) -> RepoIdentity | None:
+def identity_for_target(target: str | None) -> RepoIdentity | None:
+    """Repo, owner, then default identity for *target*; None when none applies.
+
+    Raises:
+        IdentityRefused: ``IDENTITY_UNAVAILABLE`` for an invalid map or env file.
+    """
     try:
         return _mapped(target) or identity_default()
     except IdentityError as exc:
@@ -62,7 +67,7 @@ async def resolve(target: str | None) -> Credential:
             (``NO_AGENT_IDENTITY``), or the chosen identity is unusable
             (``IDENTITY_UNAVAILABLE``).
     """
-    identity = _identity_for(target)
+    identity = identity_for_target(target)
     if identity is not None and identity.token:
         return Credential.for_token(identity.token, identity.name)
     if is_strict():

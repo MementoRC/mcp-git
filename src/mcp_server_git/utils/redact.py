@@ -1,6 +1,6 @@
 """Token redaction for errors, logs and offloaded results (issue #362, J).
 
-Masks GitHub token text (``ghp_``, ``github_pat_``, ``ghs_``, ``gho_``) and the
+Masks GitHub token text (``ghp_``, ``github_pat_``, ``ghs_``, ``gho_``, ``ghu_``, ``ghr_``) and the
 password part of ``x-access-token:<...>@`` URLs. Kept free of package imports
 so any layer, including ``utils.tool_failure``, can use it.
 """
@@ -19,7 +19,7 @@ __all__ = [
 
 REDACTED = "[REDACTED]"
 
-_TOKEN_RE = re.compile(r"\b(?:github_pat|ghp|ghs|gho)_[A-Za-z0-9_]+")
+_TOKEN_RE = re.compile(r"\b(?:github_pat|ghp|ghs|gho|ghu|ghr)_[A-Za-z0-9_]+")
 _URL_CRED_RE = re.compile(r"(x-access-token:)[^@\s/]*@", re.IGNORECASE)
 
 
@@ -46,6 +46,9 @@ class RedactingFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         record.msg = redact(record.getMessage())
         record.args = None
+        if not record.exc_text and record.exc_info and record.exc_info[0]:
+            # Render now so the handler's formatter reuses the redacted text.
+            record.exc_text = logging.Formatter().formatException(record.exc_info)
         if record.exc_text:
             record.exc_text = redact(record.exc_text)
         return True

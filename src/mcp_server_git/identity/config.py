@@ -132,7 +132,13 @@ def _parse(path: Path) -> _IdentityMap | str:
                     )
                 default = (name, env_file)
             for slug in repos:
-                repo_map[slug.lower()] = (name, env_file)
+                seen = repo_map.get(slug.strip().lower())
+                if seen and seen[0] != name:
+                    raise ValueError(
+                        f"repo '{slug}' is listed under both identities "
+                        f"'{seen[0]}' and '{name}'"
+                    )
+                repo_map[slug.strip().lower()] = (name, env_file)
             for owner in owners:
                 prior = owner_map.get(owner.strip().lower())
                 if prior and prior[0] != name:

@@ -11,8 +11,8 @@ import logging
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from ..identity import identity_for_slug, slug_from_url
-from ..identity.broker import strict_refusal
+from ..identity import slug_from_url
+from ..identity.broker import identity_for_target, strict_refusal
 from ..identity.policy import is_strict
 from ..utils.git_import import Repo
 from ._github_token import resolve_github_token
@@ -86,12 +86,14 @@ def resolve_push_auth(repo: Repo, url: str) -> PushAuth | None:
     """Token auth for a GitHub HTTPS push URL, else None (system git as-is).
 
     Raises:
-        IdentityRefused: strict mode and no identity maps to the push URL.
+        IdentityRefused: strict mode and no identity applies to the push URL
+            (``NO_AGENT_IDENTITY``), or the identity map or env file is
+            unusable (``IDENTITY_UNAVAILABLE``).
     """
     if not is_github_https(url):
         return None
     slug = slug_from_url(url)
-    identity = identity_for_slug(slug) if slug else None
+    identity = identity_for_target(slug)
     if identity is not None and identity.token:
         logger.info("Push using identity %s", identity.name)
         return PushAuth(identity.token, f"{IDENTITY_PREFIX}{identity.name}")

@@ -30,6 +30,7 @@ SECRETS = {
     "github_pat": "github_pat_11ABCDEFG0" + "x_Y9" * 10,
     "ghs": "ghs_" + "c3D4" * 9,
     "gho": "gho_" + "e5F6" * 9,
+    "ghu": "ghu_" + "g7H8" * 9,
 }
 URL_SECRET = "s3cr3tPassw0rd"
 URL = f"https://x-access-token:{URL_SECRET}@github.com/acme/pilot.git"
@@ -105,6 +106,20 @@ def test_install_log_redaction_masks_record_when_secret_logged(
 
     assert _leaks(root_log.getvalue()) == []
     assert root_log.getvalue().count(REDACTED) == 2
+
+
+def test_install_log_redaction_masks_traceback_when_exception_logged(
+    root_log: io.StringIO,
+) -> None:
+    install_log_redaction()
+
+    try:
+        raise RuntimeError(f"clone failed: {URL} {SECRETS['ghp']}")
+    except RuntimeError:
+        logging.getLogger("redaction.test").exception("boom")
+
+    assert _leaks(root_log.getvalue()) == []
+    assert "Traceback" in root_log.getvalue()
 
 
 def test_install_log_redaction_adds_one_filter_when_called_twice(
