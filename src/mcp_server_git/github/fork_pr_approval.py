@@ -17,27 +17,48 @@ FORK_PR_APPROVAL_POLICIES = (
     "all_external_contributors",
 )
 
-_UNCONFIRMED = "Update accepted (PUT 204) but could not be confirmed"
-
 
 def _endpoint(repo_owner: str, repo_name: str) -> str:
     return f"/repos/{repo_owner}/{repo_name}/actions/permissions/fork-pr-contributor-approval"
 
 
-def _fork_pr_forbidden_or_missing(
-    action: str, repo_owner: str, repo_name: str, status: int, prefix: str = ""
+async def _forbidden_failure(
+    action: str, repo: str, response: Any, prefix: str
+) -> ToolFailure:
+    """Classify a 403 as rate limit or permission denial, keeping GitHub's details."""
+    headers = getattr(response, "headers", None) or {}
+    try:
+        detail = (await response.text()) or ""
+    except Exception:
+        detail = ""
+    suffix = f": {detail}" if detail else ""
+    if (
+        headers.get("X-RateLimit-Remaining") == "0"
+        or "Retry-After" in headers
+        or "rate limit" in detail.lower()
+    ):
+        return fail(
+            f"❌ {prefix}GitHub API rate limit exceeded for {repo}; retry after "
+            f"the limit resets (cannot {action}){suffix}"
+        )
+    return fail(
+        f"❌ {prefix}Forbidden: access denied, likely the token lacks "
+        f"admin/Actions-settings permission on {repo} (cannot {action}){suffix}"
+    )
+
+
+async def _fork_pr_forbidden_or_missing(
+    action: str, repo_owner: str, repo_name: str, response: Any, prefix: str = ""
 ) -> ToolFailure | None:
     """Return a ToolFailure for 403/404 on the approval endpoint, else None."""
-    if status == 404:
+    repo = f"{repo_owner}/{repo_name}"
+    if response.status == 404:
         return fail(
-            f"❌ {prefix}Repository {repo_owner}/{repo_name} not found, or the token "
+            f"❌ {prefix}Repository {repo} not found, or the token "
             f"lacks access to its Actions settings (cannot {action})"
         )
-    if status == 403:
-        return fail(
-            f"❌ {prefix}Forbidden: the token lacks admin/Actions-settings permission "
-            f"on {repo_owner}/{repo_name} (cannot {action})"
-        )
+    if response.status == 403:
+        return await _forbidden_failure(action, repo, response, prefix)
     return None
 
 
@@ -52,8 +73,8 @@ async def github_get_fork_pr_approval(
         async with github_client_context() as client:
             response = await client.get(_endpoint(repo_owner, repo_name))
 
-            message = _fork_pr_forbidden_or_missing(
-                "get fork PR approval policy", repo_owner, repo_name, response.status
+            message = await _fork_pr_forbidden_or_missing(
+                "get fork PR approval policy", repo_owner, repo_name, response
             )
             if message:
                 return message
@@ -61,9 +82,15 @@ async def github_get_fork_pr_approval(
                 return await http_failure("get fork PR approval policy", response)
 
             data = await response.json()
+            policy = data.get("approval_policy") if isinstance(data, dict) else None
+            if not isinstance(policy, str) or not policy:
+                return fail(
+                    f"❌ GitHub returned no approval_policy for "
+                    f"{repo_owner}/{repo_name} (response: {data!r})"
+                )
             return (
                 f"Fork PR contributor approval for {repo_owner}/{repo_name}:\n"
-                f"approval_policy: {data.get('approval_policy', 'N/A')}"
+                f"approval_policy: {policy}"
             )
 
     except ValueError as auth_error:
@@ -78,38 +105,63 @@ async def github_get_fork_pr_approval(
 
 
 async def _confirm_fork_pr_policy(
-    client: Any, repo_owner: str, repo_name: str, expected: str
+    client: Any,
+    repo_owner: str,
+    repo_name: str,
+    expected: str,
+    unconfirmed: str,
 ) -> ToolFailure | None:
-    """Re-read the policy after a PUT; return a ToolFailure unless it equals expected."""
+    """Re-read the policy after a PUT; return a ToolFailure unless it equals expected.
+
+    unconfirmed describes the PUT outcome (actual status or transport failure).
+    """
     repo = f"{repo_owner}/{repo_name}"
     try:
         confirm = await client.get(_endpoint(repo_owner, repo_name))
-        message = _fork_pr_forbidden_or_missing(
+        message = await _fork_pr_forbidden_or_missing(
             "confirm fork PR approval policy",
             repo_owner,
             repo_name,
-            confirm.status,
-            prefix=f"{_UNCONFIRMED}: ",
+            confirm,
+            prefix=f"{unconfirmed}: ",
         )
         if message:
             return message
         if confirm.status != 200:
             return fail(
-                f"❌ {_UNCONFIRMED}: confirm GET returned status "
+                f"❌ {unconfirmed}: confirm GET returned status "
                 f"{confirm.status} for {repo}"
             )
         data = await confirm.json()
     except Exception as e:
         logger.error(f"Error confirming fork PR approval: {e}", exc_info=True)
-        return fail(f"❌ {_UNCONFIRMED}: confirm GET failed for {repo}: {e}")
+        return fail(f"❌ {unconfirmed}: confirm GET failed for {repo}: {e}")
 
     confirmed = data.get("approval_policy") if isinstance(data, dict) else None
     if confirmed != expected:
         return fail(
-            f"❌ Update accepted but confirmed policy is {confirmed!r}, "
-            f"expected {expected!r} for {repo}"
+            f"❌ Confirmed policy is {confirmed!r}, expected {expected!r} for "
+            f"{repo} ({unconfirmed})"
         )
     return None
+
+
+async def _put_policy(
+    client: Any, repo_owner: str, repo_name: str, approval_policy: str
+) -> tuple[Any, str | None]:
+    """PUT the policy; on transport failure return (None, outcome-unknown text)."""
+    try:
+        response = await client.put(
+            _endpoint(repo_owner, repo_name),
+            json={"approval_policy": approval_policy},
+        )
+    except Exception as e:
+        logger.error(f"PUT of fork PR approval failed: {e}", exc_info=True)
+        return None, (
+            f"Update outcome unknown (PUT raised {type(e).__name__}: {e}) and "
+            "could not be confirmed"
+        )
+    return response, None
 
 
 async def github_update_fork_pr_approval(
@@ -129,21 +181,26 @@ async def github_update_fork_pr_approval(
 
     try:
         async with github_client_context() as client:
-            response = await client.put(
-                _endpoint(repo_owner, repo_name),
-                json={"approval_policy": approval_policy},
+            response, unconfirmed = await _put_policy(
+                client, repo_owner, repo_name, approval_policy
             )
-
-            message = _fork_pr_forbidden_or_missing(
-                "update fork PR approval policy", repo_owner, repo_name, response.status
-            )
-            if message:
-                return message
-            if response.status not in [200, 204]:
-                return await http_failure("update fork PR approval policy", response)
+            if response is not None:
+                message = await _fork_pr_forbidden_or_missing(
+                    "update fork PR approval policy", repo_owner, repo_name, response
+                )
+                if message:
+                    return message
+                if response.status not in [200, 204]:
+                    return await http_failure(
+                        "update fork PR approval policy", response
+                    )
+                unconfirmed = (
+                    f"Update accepted (PUT {response.status}) but could not be "
+                    "confirmed"
+                )
 
             failure = await _confirm_fork_pr_policy(
-                client, repo_owner, repo_name, approval_policy
+                client, repo_owner, repo_name, approval_policy, str(unconfirmed)
             )
             if failure:
                 return failure

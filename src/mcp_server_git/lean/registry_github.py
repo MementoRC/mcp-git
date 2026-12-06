@@ -88,6 +88,8 @@ _REPLY_KEYWORDS = ("thread", "review thread", "review comment", "reply", "discus
 _FORK_PR_APPROVAL_KEYWORDS = (
     "fork",
     "fork pr",
+    "contributor approval",
+    "fork pr contributor approval",
     "pull request approval",
     "first-time contributor",
     "workflow approval",

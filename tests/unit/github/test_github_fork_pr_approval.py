@@ -25,8 +25,15 @@ VALID = [
 
 
 class FakeResponse:
-    def __init__(self, status: int, body: object = None, text: str = ""):
+    def __init__(
+        self,
+        status: int,
+        body: object = None,
+        text: str = "",
+        headers: dict | None = None,
+    ):
         self.status = status
+        self.headers = headers or {}
         self._body = {} if body is None else body
         self._text = text
 
@@ -48,7 +55,10 @@ class FakeClient:
 
     async def put(self, url, **kwargs):
         self.put_calls.append((url, kwargs))
-        return self._puts.pop(0)
+        item = self._puts.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
 
     async def get(self, url, **kwargs):
         self.get_calls.append((url, kwargs))
@@ -100,13 +110,60 @@ class TestGetForkPrApproval:
     async def test_get_fork_pr_approval_returns_clear_message_when_status_403_or_404(
         self, client_ctx, status, expected
     ):
-        client_ctx(FakeClient(gets=[FakeResponse(status)]))
+        client = FakeClient(gets=[FakeResponse(status)])
+        client_ctx(client)
+
+        result = await github_get_fork_pr_approval("owner", "repo")
+
+        assert client.get_calls == [(ENDPOINT, {})]
+        assert "❌" in result
+        assert expected in result
+        assert "owner/repo" in result
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("response", "detail"),
+        [
+            (FakeResponse(403, headers={"X-RateLimit-Remaining": "0"}), None),
+            (FakeResponse(403, headers={"Retry-After": "30"}), None),
+            (FakeResponse(403, text="API rate limit exceeded"), "rate limit exceeded"),
+        ],
+    )
+    async def test_get_fork_pr_approval_returns_rate_limit_message_when_403_rate_limited(
+        self, client_ctx, response, detail
+    ):
+        client = FakeClient(gets=[response])
+        client_ctx(client)
+
+        result = await github_get_fork_pr_approval("owner", "repo")
+
+        assert client.get_calls == [(ENDPOINT, {})]
+        assert "rate limit" in result
+        assert "lacks admin" not in result
+
+    @pytest.mark.asyncio
+    async def test_get_fork_pr_approval_returns_response_details_when_403_forbidden(
+        self, client_ctx
+    ):
+        client_ctx(FakeClient(gets=[FakeResponse(403, text="Resource not accessible")]))
+
+        result = await github_get_fork_pr_approval("owner", "repo")
+
+        assert "Forbidden" in result
+        assert "Resource not accessible" in result
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("body", [{}, {"approval_policy": None}, ["x"]])
+    async def test_get_fork_pr_approval_returns_failure_when_policy_missing(
+        self, client_ctx, body
+    ):
+        client_ctx(FakeClient(gets=[FakeResponse(200, body)]))
 
         result = await github_get_fork_pr_approval("owner", "repo")
 
         assert "❌" in result
-        assert expected in result
-        assert "owner/repo" in result
+        assert "no approval_policy" in result
+        assert "N/A" not in result
 
     @pytest.mark.asyncio
     async def test_get_fork_pr_approval_returns_status_and_body_when_status_500(
@@ -199,10 +256,62 @@ class TestUpdateForkPrApproval:
             "owner", "repo", "all_external_contributors"
         )
 
+        assert client.put_calls == [
+            (ENDPOINT, {"json": {"approval_policy": "all_external_contributors"}})
+        ]
         assert "❌" in result
         assert expected in result
         assert "owner/repo" in result
         assert client.get_calls == []
+
+    @pytest.mark.asyncio
+    async def test_update_fork_pr_approval_returns_confirmed_when_put_raises_but_applied(
+        self, client_ctx
+    ):
+        policy = "all_external_contributors"
+        client = FakeClient(
+            puts=[TimeoutError("read timed out")],
+            gets=[FakeResponse(200, {"approval_policy": policy})],
+        )
+        client_ctx(client)
+
+        result = await github_update_fork_pr_approval("owner", "repo", policy)
+
+        assert len(client.get_calls) == 1
+        assert f"approval_policy (confirmed): {policy}" in result
+
+    @pytest.mark.asyncio
+    async def test_update_fork_pr_approval_returns_outcome_unknown_when_put_raises_and_confirm_fails(
+        self, client_ctx
+    ):
+        client = FakeClient(
+            puts=[ConnectionError("reset")], gets=[FakeResponse(500, text="boom")]
+        )
+        client_ctx(client)
+
+        result = await github_update_fork_pr_approval(
+            "owner", "repo", "all_external_contributors"
+        )
+
+        assert "❌" in result
+        assert "outcome unknown" in result
+        assert "reset" in result
+        assert len(client.get_calls) == 1
+
+    @pytest.mark.asyncio
+    async def test_update_fork_pr_approval_returns_actual_put_status_when_put_200_confirm_fails(
+        self, client_ctx
+    ):
+        client_ctx(
+            FakeClient(puts=[FakeResponse(200)], gets=[FakeResponse(500, text="boom")])
+        )
+
+        result = await github_update_fork_pr_approval(
+            "owner", "repo", "all_external_contributors"
+        )
+
+        assert "accepted (PUT 200)" in result
+        assert "PUT 204" not in result
 
     @pytest.mark.asyncio
     async def test_update_fork_pr_approval_returns_status_and_body_when_put_422(
@@ -299,7 +408,7 @@ class TestUpdateForkPrApproval:
         )
 
         assert "❌" in result
-        assert "confirmed policy is None" in result
+        assert "Confirmed policy is None" in result
 
     @pytest.mark.asyncio
     async def test_update_fork_pr_approval_returns_auth_failure_when_value_error(
@@ -343,3 +452,8 @@ class TestRegistryExposure:
         assert "approval_policy" in upd_tool.schema["required"]
         assert "fork pr" in get_tool.keywords
         assert "fork pr" in upd_tool.keywords
+        assert "contributor approval" in get_tool.keywords
+        assert "contributor approval" in upd_tool.keywords
+        assert set(upd_tool.schema["properties"]["approval_policy"]["enum"]) == set(
+            VALID
+        )

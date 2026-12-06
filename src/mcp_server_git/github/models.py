@@ -598,7 +598,11 @@ class GitHubUpdateForkPrApproval(BaseModel):
 
     repo_owner: str
     repo_name: str
-    approval_policy: str
+    approval_policy: Literal[
+        "first_time_contributors_new_to_github",
+        "first_time_contributors",
+        "all_external_contributors",
+    ]
 
 
 class GitHubGetAllowedActions(BaseModel):
