@@ -20,6 +20,7 @@ from pathlib import Path
 import click
 from dotenv import load_dotenv
 
+from .identity.env_policy import scrub_server_env
 from .identity.policy import init_policy
 from .lean.interface import create_git_lean_interface
 from .lean.null_azure_service import NullAzureService
@@ -95,6 +96,7 @@ def main(
     # Load environment variables
     load_dotenv()
     init_policy()  # pin identities.toml [policy] strict for this process (#362)
+    scrub_server_env()  # strict mode: drop owner tokens after dotenv loading
 
     logger.info("Initializing HTTP Lean Server...")
 

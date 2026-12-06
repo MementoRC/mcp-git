@@ -4,6 +4,7 @@ import fnmatch
 import os
 import subprocess
 
+from ..identity.env_policy import build_child_env
 from ..utils.git_import import Repo
 from ..utils.tool_failure import fail
 
@@ -25,6 +26,7 @@ def _current_branch(repo: Repo) -> str:
         cwd=repo.working_dir,
         capture_output=True,
         text=True,
+        env=build_child_env(),
     )
     return result.stdout.strip() if result.returncode == 0 else ""
 

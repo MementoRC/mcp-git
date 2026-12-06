@@ -6,6 +6,8 @@ import signal
 import subprocess
 from dataclasses import dataclass
 
+from ..identity.env_policy import build_child_env
+
 logger = logging.getLogger(__name__)
 
 _TIMEOUT_ENV_VAR = "MCP_GIT_COMMIT_TIMEOUT_SECONDS"
@@ -69,11 +71,12 @@ def run_commit_process(
     ``extra_env`` applies to this subprocess only, never to ``os.environ``.
     """
     timeout = commit_timeout_seconds()
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **(extra_env or {})}
     proc = subprocess.Popen(
         cmd,
         cwd=cwd,
-        env=env,
+        env=build_child_env(
+            signing=True, extra={"GIT_TERMINAL_PROMPT": "0", **(extra_env or {})}
+        ),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

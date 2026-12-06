@@ -11,6 +11,7 @@ from pathlib import Path
 import click
 from dotenv import load_dotenv
 
+from ..identity.env_policy import scrub_server_env
 from ..identity.policy import init_policy
 from .interface import create_git_lean_interface
 
@@ -51,6 +52,7 @@ def main(repository: Path | None, verbose: int) -> None:
     else:
         load_dotenv()
     init_policy()  # pin identities.toml [policy] strict for this process (#362)
+    scrub_server_env()  # strict mode: drop owner tokens after dotenv loading
 
     logger.info("Initializing mcp-git-lean server...")
 
