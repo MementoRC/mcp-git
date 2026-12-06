@@ -21,7 +21,8 @@ from typing import Any, cast
 from fastmcp import FastMCP
 
 from mcp_server_git.config import config_manager
-from mcp_server_git.identity import identity_scope
+from mcp_server_git.identity import IdentityError, IdentityRefused, identity_scope
+from mcp_server_git.identity.refusal import unavailable
 from mcp_server_git.utils.credential_helpers import credential_helper_health
 from mcp_server_git.utils.tool_failure import ToolFailure
 
@@ -365,11 +366,16 @@ class GitLeanInterface:
             )
 
             # Execute tool
-            with identity_scope(parameters):
-                if inspect.iscoroutinefunction(tool_def.implementation):
-                    result = await tool_def.implementation(**parameters)
-                else:
-                    result = tool_def.implementation(**parameters)
+            try:
+                with identity_scope(parameters):
+                    if inspect.iscoroutinefunction(tool_def.implementation):
+                        result = await tool_def.implementation(**parameters)
+                    else:
+                        result = tool_def.implementation(**parameters)
+            except IdentityRefused as refusal:
+                result = refusal.as_failure()
+            except IdentityError as exc:
+                result = unavailable(exc).as_failure()
 
             # Every registered implementation is wrapped by _wrap_tool,
             # which catches exceptions -- including the TypeError for an

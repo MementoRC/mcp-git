@@ -31,6 +31,7 @@ __all__ = [
     "IdentityError",
     "RepoIdentity",
     "config_path",
+    "identity_default",
     "identity_for_owner",
     "identity_for_slug",
 ]
@@ -69,6 +70,14 @@ _Entries = dict[str, tuple[str, Path]]
 class _IdentityMap(NamedTuple):
     repos: _Entries  # lowercased ``owner/repo`` slug -> (identity, env file)
     owners: _Entries  # lowercased owner login -> (identity, env file)
+    default: tuple[str, Path] | None = None  # the ``default = true`` identity
+
+
+class _ParsedEntry(NamedTuple):
+    env_file: Path
+    repos: list[str]
+    owners: list[str]
+    default: bool
 
 
 # (path, mtime_ns) -> parsed map, or the invalid-map reason (a str).
@@ -87,16 +96,20 @@ def _str_list(name: str, entry: dict, key: str) -> list[str]:
     return value
 
 
-def _parse_entry(name: str, entry: object) -> tuple[Path, list[str], list[str]]:
+def _parse_entry(name: str, entry: object) -> _ParsedEntry:
     if not isinstance(entry, dict):
         raise ValueError(f"identity '{name}' must be a table")
     env_file = entry.get("env_file")
     if not isinstance(env_file, str):
         raise ValueError(f"identity '{name}': env_file must be a string")
-    return (
+    default = entry.get("default", False)
+    if not isinstance(default, bool):
+        raise ValueError(f"identity '{name}': default must be a boolean")
+    return _ParsedEntry(
         Path(env_file).expanduser(),
         _str_list(name, entry, "repos"),
         _str_list(name, entry, "owners"),
+        default,
     )
 
 
@@ -109,8 +122,15 @@ def _parse(path: Path) -> _IdentityMap | str:
             raise ValueError("identities must be a table")
         repo_map: _Entries = {}
         owner_map: _Entries = {}
+        default: tuple[str, Path] | None = None
         for name, entry in identities.items():
-            env_file, repos, owners = _parse_entry(name, entry)
+            env_file, repos, owners, is_default = _parse_entry(name, entry)
+            if is_default:
+                if default is not None:
+                    raise ValueError(
+                        f"default = true on both '{default[0]}' and '{name}'"
+                    )
+                default = (name, env_file)
             for slug in repos:
                 repo_map[slug.lower()] = (name, env_file)
             for owner in owners:
@@ -121,7 +141,7 @@ def _parse(path: Path) -> _IdentityMap | str:
                         f"'{prior[0]}' and '{name}'"
                     )
                 owner_map[owner.strip().lower()] = (name, env_file)
-        return _IdentityMap(repo_map, owner_map)
+        return _IdentityMap(repo_map, owner_map, default)
     except (OSError, ValueError) as exc:  # TOMLDecodeError is a ValueError
         logger.warning("Invalid identity map %s: %s", path, exc)
         return str(exc)
@@ -189,4 +209,14 @@ def identity_for_owner(owner: str) -> RepoIdentity | None:
             identities) or the mapped env file is invalid.
     """
     hit = _load_map().owners.get(owner.strip().lower())
+    return _build(*hit) if hit else None
+
+
+def identity_default() -> RepoIdentity | None:
+    """The ``default = true`` identity, else None.
+
+    Raises:
+        IdentityError: the map or the default identity's env file is invalid.
+    """
+    hit = _load_map().default
     return _build(*hit) if hit else None

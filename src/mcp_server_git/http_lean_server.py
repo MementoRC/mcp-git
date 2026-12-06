@@ -20,6 +20,7 @@ from pathlib import Path
 import click
 from dotenv import load_dotenv
 
+from .identity.policy import init_policy
 from .lean.interface import create_git_lean_interface
 from .lean.null_azure_service import NullAzureService
 from .transport.http_server import HTTPGitServer
@@ -93,6 +94,7 @@ def main(
 
     # Load environment variables
     load_dotenv()
+    init_policy()  # pin identities.toml [policy] strict for this process (#362)
 
     logger.info("Initializing HTTP Lean Server...")
 

@@ -10,10 +10,13 @@ from .config import RepoIdentity, identity_for_owner, identity_for_slug
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["current_identity", "identity_scope", "use_identity"]
+__all__ = ["current_identity", "current_target", "identity_scope", "use_identity"]
 
 current_identity: contextvars.ContextVar[RepoIdentity | None] = contextvars.ContextVar(
     "mcp_git_current_identity", default=None
+)
+current_target: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "mcp_git_current_target", default=None
 )
 
 
@@ -36,27 +39,46 @@ def _owner_only_label(parameters: dict[str, Any]) -> str | None:
     return org if isinstance(org, str) and org else None
 
 
+def _target_of(parameters: dict[str, Any]) -> str | None:
+    """``owner/repo`` for repo calls, a bare owner for owner-level calls."""
+    owner = parameters.get("repo_owner")
+    name = parameters.get("repo_name")
+    if isinstance(owner, str) and isinstance(name, str):
+        return f"{owner}/{name}"
+    if owner is None and name is None:
+        return _owner_only_label(parameters)
+    return None
+
+
+def _scoped_identity(target: str | None) -> RepoIdentity | None:
+    if target is None:
+        return None
+    if "/" in target:
+        return identity_for_slug(target)
+    return identity_for_owner(target)
+
+
 @contextmanager
 def identity_scope(parameters: dict[str, Any]) -> Iterator[None]:
     """Activate the identity mapped to ``repo_owner``/``repo_name``, if any.
 
     Owner-level tools (``owner`` + ``owner_type``, no repo params) use
-    :func:`identity_for_owner` instead.
+    :func:`identity_for_owner` instead. Also records the call's target for
+    the broker.
+
+    Raises:
+        IdentityError: the map or the mapped env file is invalid. The tool
+            entry points map it to ``IDENTITY_UNAVAILABLE``.
     """
-    owner = parameters.get("repo_owner")
-    name = parameters.get("repo_name")
-    identity = None
-    label = f"{owner}/{name}"
-    if isinstance(owner, str) and isinstance(name, str):
-        identity = identity_for_slug(label)
-    elif owner is None and name is None:
-        owner_label = _owner_only_label(parameters)
-        if owner_label is not None:
-            label = owner_label
-            identity = identity_for_owner(label)
-    if identity is None:
-        yield
-        return
-    logger.info("API call for %s using identity %s", label, identity.name)
-    with use_identity(identity):
-        yield
+    target = _target_of(parameters)
+    identity = _scoped_identity(target)
+    target_token = current_target.set(target)
+    try:
+        if identity is None:
+            yield
+            return
+        logger.info("API call for %s using identity %s", target, identity.name)
+        with use_identity(identity):
+            yield
+    finally:
+        current_target.reset(target_token)
