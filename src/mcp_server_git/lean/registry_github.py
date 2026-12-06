@@ -32,6 +32,7 @@ from ..github.models import (
     GitHubGetCodeScanningDefaultSetup,
     GitHubGetContent,
     GitHubGetFailingJobs,
+    GitHubGetForkPrApproval,
     GitHubGetIssue,
     GitHubGetJobLogs,
     GitHubGetPRChecks,
@@ -66,6 +67,7 @@ from ..github.models import (
     GitHubSearchIssues,
     GitHubUpdateActionsPermissions,
     GitHubUpdateBranchProtection,
+    GitHubUpdateForkPrApproval,
     GitHubUpdateIssue,
     GitHubUpdatePR,
     GitHubUpdateRelease,
@@ -83,6 +85,16 @@ from .registry_github_workflow import workflow_action_tool_definitions
 
 logger = logging.getLogger(__name__)
 _REPLY_KEYWORDS = ("thread", "review thread", "review comment", "reply", "discussion")
+_FORK_PR_APPROVAL_KEYWORDS = (
+    "fork",
+    "fork pr",
+    "contributor approval",
+    "fork pr contributor approval",
+    "pull request approval",
+    "first-time contributor",
+    "workflow approval",
+    "actions approval",
+)
 
 
 def _register_github_tools(interface: Any, github_service: Any):
@@ -374,6 +386,24 @@ def _register_github_tools(interface: Any, github_service: Any):
             schema=GitHubUpdateActionsPermissions.model_json_schema(),
             domain="github",
             complexity="comprehensive",
+        ),
+        ToolDefinition(
+            name="github_get_fork_pr_approval",
+            implementation=github_ops.github_get_fork_pr_approval,
+            description="Get the fork PR contributor approval policy (approval_policy) for a repository",
+            schema=GitHubGetForkPrApproval.model_json_schema(),
+            domain="github",
+            complexity="focused",
+            keywords=_FORK_PR_APPROVAL_KEYWORDS,
+        ),
+        ToolDefinition(
+            name="github_update_fork_pr_approval",
+            implementation=github_ops.github_update_fork_pr_approval,
+            description="MUTATING: sets the fork PR contributor approval policy via PUT; approval_policy must be first_time_contributors_new_to_github, first_time_contributors, or all_external_contributors. Re-reads and returns the confirmed value.",
+            schema=GitHubUpdateForkPrApproval.model_json_schema(),
+            domain="github",
+            complexity="comprehensive",
+            keywords=_FORK_PR_APPROVAL_KEYWORDS,
         ),
         ToolDefinition(
             name="github_get_workflow_permissions",

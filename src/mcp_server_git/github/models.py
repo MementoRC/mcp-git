@@ -582,6 +582,29 @@ class GitHubUpdateActionsPermissions(BaseModel):
     allowed_actions: str | None = None  # all, local_only, selected
 
 
+class GitHubGetForkPrApproval(BaseModel):
+    """Model for fetching the fork PR contributor approval policy."""
+
+    repo_owner: str
+    repo_name: str
+
+
+class GitHubUpdateForkPrApproval(BaseModel):
+    """Model for updating the fork PR contributor approval policy.
+
+    approval_policy must be one of: first_time_contributors_new_to_github,
+    first_time_contributors, all_external_contributors.
+    """
+
+    repo_owner: str
+    repo_name: str
+    approval_policy: Literal[
+        "first_time_contributors_new_to_github",
+        "first_time_contributors",
+        "all_external_contributors",
+    ]
+
+
 class GitHubGetAllowedActions(BaseModel):
     """Model for fetching allowed actions for a repository."""
 
