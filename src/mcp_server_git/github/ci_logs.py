@@ -14,7 +14,7 @@ from mcp_server_git.github.job_log_selection import (
     build_log_response_lines,
     write_log_with_optional_selection,
 )
-from mcp_server_git.github.run_jobs import select_job_id
+from mcp_server_git.github.run_jobs import list_run_jobs, select_job_id
 from mcp_server_git.utils.log_paths import resolve_output_path
 from mcp_server_git.utils.tool_failure import ToolFailure, fail
 
@@ -136,14 +136,10 @@ async def _attach_failure_details(
 ) -> None:
     """Add failed_jobs (and a logs_note) to ``result`` for a failed run."""
     logger.debug("Fetching failed jobs...")
-    jobs_response = await client.get(
-        f"/repos/{repo_owner}/{repo_name}/actions/runs/{run_id}/jobs"
-    )
-    if jobs_response.status != 200:
+    jobs_list, bad_response = await list_run_jobs(client, repo_owner, repo_name, run_id)
+    if bad_response is not None:
         return
 
-    jobs_data = await jobs_response.json()
-    jobs_list = jobs_data.get("jobs", [])
     failed_jobs = _collect_failed_jobs(jobs_list)
     result["failed_jobs"] = failed_jobs
 

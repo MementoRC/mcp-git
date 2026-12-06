@@ -9,7 +9,7 @@ from mcp_server_git.github.check_markers import check_marker
 from mcp_server_git.github.client import github_client_context
 from mcp_server_git.github.patches import PatchMemoryManager
 
-from ..utils.tool_failure import fail
+from ..utils.tool_failure import ToolFailure, fail
 from ._pr_format import (
     annotation_lines,
     failing_run_header,
@@ -20,6 +20,7 @@ from ._pr_format import (
     merged_line,
     pr_state_marker,
 )
+from .check_runs_paging import fetch_check_runs, runs_count_line
 from .pr_actions import *  # noqa: F401,F403
 
 logger = logging.getLogger(__name__)
@@ -77,21 +78,14 @@ async def github_get_pr_checks(
             head_sha = head[0]
 
             # Get check runs for the head commit
-            params = {}
-            if status:
-                params["status"] = status
-
-            checks_response = await client.get(
-                f"/repos/{repo_owner}/{repo_name}/commits/{head_sha}/check-runs",
-                params=params,
+            fetched = await fetch_check_runs(
+                client, repo_owner, repo_name, head_sha, status=status
             )
-            if checks_response.status != 200:
-                return fail(f"❌ Failed to get check runs: {checks_response.status}")
-
-            checks_data = await checks_response.json()
+            if isinstance(fetched, ToolFailure):
+                return fetched
 
             # Filter by conclusion if specified
-            check_runs = checks_data.get("check_runs", [])
+            check_runs = fetched
             if conclusion:
                 check_runs = [
                     run for run in check_runs if run.get("conclusion") == conclusion
@@ -101,7 +95,10 @@ async def github_get_pr_checks(
             if not check_runs:
                 return f"No check runs found for PR #{pr_number}"
 
-            output = [f"Check runs for PR #{pr_number} (commit {head_sha[:8]}):\n"]
+            output = [
+                f"Check runs for PR #{pr_number} (commit {head_sha[:8]}): "
+                f"{runs_count_line(len(fetched))}\n"
+            ]
 
             for run in check_runs:
                 output.extend(format_check_run(run))
@@ -142,17 +139,13 @@ async def github_get_failing_jobs(
             head_sha = head[0]
 
             # Get check runs and filter for failures
-            checks_response = await client.get(
-                f"/repos/{repo_owner}/{repo_name}/commits/{head_sha}/check-runs"
-            )
-            if checks_response.status != 200:
-                return fail(f"❌ Failed to get check runs: {checks_response.status}")
-
-            checks_data = await checks_response.json()
+            fetched = await fetch_check_runs(client, repo_owner, repo_name, head_sha)
+            if isinstance(fetched, ToolFailure):
+                return fetched
 
             failing_runs = [
                 run
-                for run in checks_data.get("check_runs", [])
+                for run in fetched
                 if run["status"] == "completed"
                 and run.get("conclusion") in ["failure", "cancelled", "timed_out"]
             ]
@@ -379,23 +372,17 @@ async def github_get_pr_status(repo_owner: str, repo_name: str, pr_number: int) 
             output.append("")
 
             # Get check runs
-            checks_response = await client.get(
-                f"/repos/{repo_owner}/{repo_name}/commits/{head_sha}/check-runs"
-            )
-            if checks_response.status == 200:
-                checks_data = await checks_response.json()
-                check_runs = checks_data.get("check_runs", [])
+            check_runs = await fetch_check_runs(client, repo_owner, repo_name, head_sha)
+            if isinstance(check_runs, ToolFailure):
+                return check_runs
+            if check_runs:
+                output.append(f"Check Runs ({runs_count_line(len(check_runs))}):")
+                for run in check_runs:
+                    status_emoji = check_marker(run)
 
-                if check_runs:
-                    output.append("Check Runs:")
-                    for run in check_runs:
-                        status_emoji = check_marker(run)
-
-                        output.append(
-                            f"  {status_emoji} {run['name']}: {run['status']}"
-                        )
-                        if run.get("conclusion"):
-                            output.append(f"    Conclusion: {run['conclusion']}")
+                    output.append(f"  {status_emoji} {run['name']}: {run['status']}")
+                    if run.get("conclusion"):
+                        output.append(f"    Conclusion: {run['conclusion']}")
 
             return "\n".join(output)
 

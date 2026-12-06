@@ -753,14 +753,14 @@ class TestPrChecks:
         await _checks(client, status="completed")
         assert client.calls[1] == (
             "/repos/o/r/commits/abcdef1234567/check-runs",
-            {"params": {"status": "completed"}},
+            {"params": {"status": "completed", "per_page": 100, "page": 1}},
         )
 
     @pytest.mark.asyncio
-    async def test_pr_checks_sends_empty_params_when_no_status(self):
+    async def test_pr_checks_sends_only_paging_params_when_no_status(self):
         client = _pr_client([_check()])
         await _checks(client)
-        assert client.calls[1][1] == {"params": {}}
+        assert client.calls[1][1] == {"params": {"per_page": 100, "page": 1}}
 
     @pytest.mark.asyncio
     async def test_pr_checks_filters_by_conclusion_when_conclusion_given(self):
@@ -778,7 +778,7 @@ class TestPrChecks:
     async def test_pr_checks_formats_full_run_when_all_fields_present(self):
         result = await _checks(_pr_client([_check()]))
         assert result.split("\n") == [
-            "Check runs for PR #5 (commit abcdef12):",
+            "Check runs for PR #5 (commit abcdef12): 1 check runs",
             "",
             "✅ build",
             "   Status: completed",
