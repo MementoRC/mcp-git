@@ -5,6 +5,7 @@ JWT or a token. Everything raised is an :class:`IdentityRefused`.
 """
 
 import os
+import re
 from datetime import datetime
 from typing import Any, NamedTuple
 
@@ -38,7 +39,26 @@ class Ctx(NamedTuple):
         return self.refuse(NO_AGENT_IDENTITY, f"App not installed on {owner}")
 
 
-async def _call(method: str, path: str, app_jwt: str, ctx: Ctx) -> tuple[int, Any]:
+RATE_LIMITED = 429
+
+
+def _effective_status(resp: aiohttp.ClientResponse) -> int:
+    """A 403 that is a rate limit is reported as 429, never as 'not installed'."""
+    if resp.status == 403 and (
+        resp.headers.get("X-RateLimit-Remaining") == "0"
+        or "Retry-After" in resp.headers
+    ):
+        return RATE_LIMITED
+    return resp.status
+
+
+async def _call(
+    method: str,
+    path: str,
+    app_jwt: str,
+    ctx: Ctx,
+    body: dict[str, Any] | None = None,
+) -> tuple[int, Any]:
     url = os.environ.get(API_URL_ENV, DEFAULT_API_URL).rstrip("/") + path
     headers = {
         "Authorization": f"Bearer {app_jwt}",
@@ -48,12 +68,20 @@ async def _call(method: str, path: str, app_jwt: str, ctx: Ctx) -> tuple[int, An
     timeout = aiohttp.ClientTimeout(total=_TIMEOUT_S)
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.request(method, url, headers=headers) as resp:
+            async with session.request(method, url, headers=headers, json=body) as resp:
                 data = await resp.json(content_type=None) if resp.ok else None
-                return resp.status, data
+                return _effective_status(resp), data
     except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
         hint = f"GitHub API unreachable ({type(exc).__name__}). Retry later."
         raise ctx.refuse(IDENTITY_UNAVAILABLE, hint) from None
+
+
+_SEGMENT = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def valid_segment(value: str) -> bool:
+    """A single GitHub path segment: no slashes, no dot segments."""
+    return bool(_SEGMENT.fullmatch(value)) and value not in (".", "..")
 
 
 def _lookup_paths(owner: str, repo: str | None) -> list[str]:
@@ -66,6 +94,8 @@ async def lookup_installation(
     app_jwt: str, owner: str, repo: str | None, ctx: Ctx
 ) -> int:
     """Installation id of the App on *owner* (or on the repo), via the App JWT."""
+    if not valid_segment(owner) or (repo is not None and not valid_segment(repo)):
+        raise ctx.refuse(IDENTITY_UNAVAILABLE, "invalid owner or repository name")
     for path in _lookup_paths(owner, repo):
         status, data = await _call("GET", path, app_jwt, ctx)
         if status == 404:
@@ -89,14 +119,23 @@ def _parse_expiry(value: object, ctx: Ctx) -> datetime:
 
 
 async def mint_token(
-    app_jwt: str, installation_id: int, owner: str, ctx: Ctx
+    app_jwt: str,
+    installation_id: int,
+    owner: str,
+    ctx: Ctx,
+    repo: str | None = None,
 ) -> Credential:
-    """Mint an installation access token; ``expires_at`` comes from the API."""
+    """Mint an installation access token; ``expires_at`` comes from the API.
+
+    With *repo* the token is restricted to that one repository.
+    """
     path = f"/app/installations/{installation_id}/access_tokens"
-    status, data = await _call("POST", path, app_jwt, ctx)
+    body = {"repositories": [repo]} if repo else None
+    status, data = await _call("POST", path, app_jwt, ctx, body)
     if status in (403, 404):
         raise ctx.not_installed(owner)
-    if status != 201 or not isinstance(data, dict) or not data.get("token"):
+    token = data.get("token") if isinstance(data, dict) else None
+    if status != 201 or not isinstance(token, str) or not token:
         raise ctx.status_error("token mint", status)
     expires = _parse_expiry(data.get("expires_at"), ctx)
-    return Credential.for_token(data["token"], ctx.identity, expires)
+    return Credential.for_token(token, ctx.identity, expires)

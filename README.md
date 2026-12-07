@@ -293,7 +293,22 @@ GIT_COMMITTER_EMAIL=...
 - Commit signing key: explicit `gpg_key_id`, then identity key, then `GPG_SIGNING_KEY`, then `user.signingkey`. Author/committer come from the identity unless `author` is passed. While an identity is active the server does not write any key or user name/email into the repo config.
 - GitHub API tools: when `repo_owner`/`repo_name` match a mapped repo, the identity token is used instead of `GITHUB_TOKEN`.
 
-**Limits**: tag, merge, cherry-pick and rebase commits still use the default identity. A GitHub App is a possible future alternative.
+**GitHub App identities**: instead of `env_file`, an identity can use a GitHub App (set exactly one source):
+
+```toml
+[identities.ai-github-bot]
+app_id = 123456
+private_key_file = "~/.config/mcp-git/ai-github-bot.pem"   # chmod 600, else refused
+installation_id = 7890123        # optional; looked up per owner/repo when omitted
+gpg_key = "ABCD1234"             # commit attribution, required for git_commit
+author_name = "ai-github-bot[bot]"
+author_email = "123456+ai-github-bot[bot]@users.noreply.github.com"
+repos = ["MementoRC/roth_planner"]
+```
+
+The server signs a short-lived App JWT, finds the installation, and mints an installation token (cached, refreshed with under 5 minutes left). For a repo target the token is restricted to that one repository. If the App is not installed, or the installation is suspended, the call is refused with `NO_AGENT_IDENTITY`; a rate limit or API failure is `IDENTITY_UNAVAILABLE`. GitHub API tools (through the credential broker) support App identities; `git push` with an App identity is refused until the git credential helper lands (issue #362, PR 1b).
+
+**Limits**: tag, merge, cherry-pick and rebase commits still use the default identity.
 
 ### Usage with Claude Desktop
 

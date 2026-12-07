@@ -192,6 +192,16 @@ def get_github_client() -> GitHubClient | None:
         IdentityRefused: strict mode and no active identity.
     """
     identity = current_identity.get()
+    mapped_app = identity if identity is not None else None
+    if mapped_app is None and is_strict():
+        mapped_app = identity_for_target(current_target.get())
+    if mapped_app is not None and mapped_app.app is not None:
+        raise IdentityRefused(
+            IDENTITY_UNAVAILABLE,
+            current_target.get(),
+            mapped_app.name,
+            "GitHub App identities need github_client_context (async broker)",
+        )
     if identity is not None and identity.token:
         logger.info("GitHub API client using identity %s", identity.name)
         return _client_for(identity.token)

@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from ..identity import slug_from_url
 from ..identity.broker import identity_for_target, strict_refusal
 from ..identity.policy import is_strict
+from ..identity.refusal import IDENTITY_UNAVAILABLE, IdentityRefused
 from ..utils.git_import import Repo
 from ._github_token import resolve_github_token
 
@@ -94,6 +95,15 @@ def resolve_push_auth(repo: Repo, url: str) -> PushAuth | None:
         return None
     slug = slug_from_url(url)
     identity = identity_for_target(slug)
+    if identity is not None and identity.app is not None:
+        # App tokens need the async broker; git transport lands with PR 1b's
+        # credential helper. Never fall through to an ambient token.
+        raise IdentityRefused(
+            IDENTITY_UNAVAILABLE,
+            slug,
+            identity.name,
+            "GitHub App identities cannot push yet (credential helper pending)",
+        )
     if identity is not None and identity.token:
         logger.info("Push using identity %s", identity.name)
         return PushAuth(identity.token, f"{IDENTITY_PREFIX}{identity.name}")

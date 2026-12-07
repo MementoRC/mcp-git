@@ -49,6 +49,10 @@ class FakeGitHub:
         self.mint_status = 201
         self.mint_delay = 0.0
         self.installed = True
+        self.install_id = INSTALLATION_ID
+        self.mint_bodies: list[dict] = []
+        self.rate_limited = False
+        self.bad_token: object = None
 
     async def _claims(self, request: web.Request) -> None:
         bearer = request.headers["Authorization"].removeprefix("Bearer ")
@@ -59,16 +63,25 @@ class FakeGitHub:
         self.lookups.append(request.path)
         if not self.installed:
             return web.json_response({}, status=404)
-        return web.json_response({"id": INSTALLATION_ID})
+        return web.json_response({"id": self.install_id})
 
     async def mint(self, request: web.Request) -> web.Response:
         await self._claims(request)
         self.mints += 1
+        self.mint_bodies.append(await request.json() if request.can_read_body else {})
         await asyncio.sleep(self.mint_delay)
+        if self.rate_limited:
+            return web.json_response(
+                {}, status=403, headers={"X-RateLimit-Remaining": "0"}
+            )
+        if int(request.match_info["i"]) != self.install_id:
+            return web.json_response({}, status=404)
         if self.mint_status != 201:
             return web.json_response({"message": "Bad credentials"}, status=401)
         expires = (datetime.now(UTC) + self.ttl).isoformat().replace("+00:00", "Z")
         token = f"ghs_{self.mints:02d}" + "x" * 30
+        if self.bad_token is not None:
+            token = self.bad_token
         return web.json_response(
             {"token": token, "expires_at": expires}, status=self.mint_status
         )
@@ -125,7 +138,7 @@ async def test_resolve_returns_minted_credential_and_caches_when_installation_se
     _config(tmp_path, monkeypatch, rsa_key[0], f"installation_id = {INSTALLATION_ID}")
     first = await resolve("acme/repo")
     second = await resolve("acme/repo")
-    assert first.token.startswith("ghs_01")
+    assert first.token == "ghs_01" + "x" * 30
     assert first.identity == "app-bot"
     assert first.expires_at is not None
     assert second == first
@@ -225,6 +238,91 @@ async def test_resolve_refuses_unavailable_when_api_is_unreachable(
     monkeypatch.setenv("MCP_GIT_GITHUB_API_URL", "http://127.0.0.1:1")
     with pytest.raises(IdentityRefused) as exc:
         await resolve("acme/repo")
+    assert exc.value.code == IDENTITY_UNAVAILABLE
+
+
+async def test_resolve_restricts_token_to_repo_when_target_names_one(
+    tmp_path, monkeypatch, rsa_key, github
+):
+    _config(tmp_path, monkeypatch, rsa_key[0], f"installation_id = {INSTALLATION_ID}")
+    await resolve("acme/repo")
+    await resolve("acme/other")
+    assert github.mint_bodies == [
+        {"repositories": ["repo"]},
+        {"repositories": ["other"]},
+    ]
+
+
+async def test_resolve_refuses_unavailable_when_repo_is_dot_segment_traversal(
+    tmp_path, monkeypatch, rsa_key, github
+):
+    _config(tmp_path, monkeypatch, rsa_key[0])
+    with pytest.raises(IdentityRefused) as exc:
+        await resolve("acme/../../repos/victim/repo")
+    assert exc.value.code == IDENTITY_UNAVAILABLE
+    assert github.lookups == []
+
+
+async def test_resolve_refuses_unavailable_when_mint_is_rate_limited(
+    tmp_path, monkeypatch, rsa_key, github
+):
+    _config(tmp_path, monkeypatch, rsa_key[0], f"installation_id = {INSTALLATION_ID}")
+    github.rate_limited = True
+    with pytest.raises(IdentityRefused) as exc:
+        await resolve("acme/repo")
+    assert exc.value.code == IDENTITY_UNAVAILABLE
+    assert "HTTP 429" in str(exc.value)
+
+
+async def test_resolve_refuses_unavailable_when_token_is_not_a_string(
+    tmp_path, monkeypatch, rsa_key, github
+):
+    _config(tmp_path, monkeypatch, rsa_key[0], f"installation_id = {INSTALLATION_ID}")
+    github.bad_token = 12345
+    with pytest.raises(IdentityRefused) as exc:
+        await resolve("acme/repo")
+    assert exc.value.code == IDENTITY_UNAVAILABLE
+
+
+async def test_resolve_looks_up_again_when_cached_installation_is_stale(
+    tmp_path, monkeypatch, rsa_key, github
+):
+    _config(tmp_path, monkeypatch, rsa_key[0])
+    await resolve("acme/repo")
+    github.install_id = INSTALLATION_ID + 1
+    monkeypatch.setattr(
+        app_tokens, "_now", lambda: datetime.now(UTC) + timedelta(minutes=56)
+    )
+    cred = await resolve("acme/repo")
+    assert len(github.lookups) == 2
+    assert cred.token.startswith("ghs_")
+
+
+def test_identity_for_slug_carries_commit_attribution_when_app_configures_it(
+    tmp_path, monkeypatch, rsa_key
+):
+    from mcp_server_git.identity.config import identity_for_slug
+
+    extra = 'gpg_key = "ABCD"\nauthor_name = "Bot"\nauthor_email = "bot@x.io"\nrepos = ["acme/repo"]'
+    _config(tmp_path, monkeypatch, rsa_key[0], extra)
+    identity = identity_for_slug("acme/repo")
+    assert identity is not None
+    assert (identity.gpg_key, identity.author_name, identity.author_email) == (
+        "ABCD",
+        "Bot",
+        "bot@x.io",
+    )
+
+
+def test_resolve_push_auth_refuses_when_identity_is_an_app(
+    tmp_path, monkeypatch, rsa_key
+):
+    from mcp_server_git.git._push_auth import resolve_push_auth
+
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_" + "a" * 36)
+    _config(tmp_path, monkeypatch, rsa_key[0], 'repos = ["acme/repo"]')
+    with pytest.raises(IdentityRefused) as exc:
+        resolve_push_auth(None, "https://github.com/acme/repo.git")  # type: ignore[arg-type]
     assert exc.value.code == IDENTITY_UNAVAILABLE
 
 

@@ -49,6 +49,12 @@ class AppSpec:
     app_id: int
     private_key_file: Path
     installation_id: int | None = None
+    # Commit attribution for the App (an App has no env file to carry it).
+    gpg_key: str | None = None
+    author_name: str | None = None
+    author_email: str | None = None
+    committer_name: str | None = None
+    committer_email: str | None = None
 
 
 @dataclass(frozen=True)
@@ -118,6 +124,22 @@ def _int_field(name: str, entry: dict, key: str) -> int:
     return value
 
 
+_ATTRIBUTION_KEYS = (
+    "gpg_key",
+    "author_name",
+    "author_email",
+    "committer_name",
+    "committer_email",
+)
+
+
+def _opt_str(name: str, entry: dict, key: str) -> str | None:
+    value = entry.get(key)
+    if value is not None and not isinstance(value, str):
+        raise ValueError(f"identity '{name}': {key} must be a string")
+    return value or None
+
+
 def _parse_app(name: str, entry: dict) -> AppSpec:
     key_file = entry.get("private_key_file")
     if not isinstance(key_file, str):
@@ -128,7 +150,10 @@ def _parse_app(name: str, entry: dict) -> AppSpec:
         else None
     )
     return AppSpec(
-        _int_field(name, entry, "app_id"), Path(key_file).expanduser(), installation
+        _int_field(name, entry, "app_id"),
+        Path(key_file).expanduser(),
+        installation,
+        *(_opt_str(name, entry, key) for key in _ATTRIBUTION_KEYS),
     )
 
 
@@ -233,7 +258,15 @@ def _build_app(name: str, app: AppSpec) -> RepoIdentity:
             f"identity '{name}': private key {app.private_key_file} is group/world "
             f"accessible (mode {mode & 0o777:04o}); chmod 600 it"
         )
-    return RepoIdentity(name=name, app=app)
+    return RepoIdentity(
+        name=name,
+        app=app,
+        gpg_key=app.gpg_key,
+        author_name=app.author_name,
+        author_email=app.author_email,
+        committer_name=app.committer_name,
+        committer_email=app.committer_email,
+    )
 
 
 def _build(name: str, env_file: _Source) -> RepoIdentity:
