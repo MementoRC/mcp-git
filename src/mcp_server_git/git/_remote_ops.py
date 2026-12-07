@@ -7,8 +7,8 @@ from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
 from ._push_ops import git_push
 from ._transport_auth import (
-    auth_kwargs,
     remote_transport_auth,
+    transport_env,
     url_transport_auth,
 )
 from .error_text import clean_git_error_text
@@ -44,8 +44,8 @@ def git_pull(
 
         # Perform pull
         flags = ["--ff-only"] if ff_only else []
-        extra = auth_kwargs(remote_transport_auth(repo, remote))
-        result = repo.git.pull(*flags, remote, branch, **extra)
+        with transport_env(remote_transport_auth(repo, remote)) as extra:
+            result = repo.git.pull(*flags, remote, branch, **extra)
 
         return f"✅ Successfully pulled from {remote}/{branch}\n{result}"
 
@@ -168,8 +168,8 @@ def git_clone(
             *(["--recurse-submodules"] if recurse_submodules else []),
         ]
 
-        extra = auth_kwargs(url_transport_auth(repo_url))
-        Repo.clone_from(repo_url, target_path, multi_options=multi_options, **extra)
+        with transport_env(url_transport_auth(repo_url)) as extra:
+            Repo.clone_from(repo_url, target_path, multi_options=multi_options, **extra)
 
         return f"✅ Cloned {repo_url} to {target_path}"
     except ValueError:
@@ -198,7 +198,8 @@ def git_fetch(
         if prune:
             args.append("--prune")
 
-        repo.git.fetch(*args, **auth_kwargs(remote_transport_auth(repo, remote)))
+        with transport_env(remote_transport_auth(repo, remote)) as extra:
+            repo.git.fetch(*args, **extra)
 
         if branch:
             return f"✅ Successfully fetched {remote}/{branch}" + (

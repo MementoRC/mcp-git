@@ -1,31 +1,26 @@
-"""One authentication mechanism for every GitHub HTTPS push path (issue #303).
+"""One authentication mechanism for every GitHub HTTPS network path (#303, #362).
 
-When a remote's push URL is ``https://github.com/...`` and a server token
-resolves, git runs with ``-c credential.helper=`` (clearing inherited helpers,
-including a stale global one) followed by a helper that reads the token from
-``MCP_GIT_PUSH_TOKEN``. The token is only placed in that one subprocess's
-environment: never in argv, ``.git/config``, logs or output.
+A :class:`PushAuth` records WHICH identity authenticates a call and which
+``owner/repo`` targets it may fetch a credential for; it never holds a token.
+The token is resolved at request time by the credential helper (git child ->
+Unix socket -> broker), so it never appears in argv, env, URLs, logs or output.
 """
 
 import logging
-from dataclasses import dataclass, field
-from urllib.parse import urlsplit
+from dataclasses import dataclass
 
 from ..identity import slug_from_url
-from ..identity.broker import identity_for_target, strict_refusal
+from ..identity.broker import LEGACY_IDENTITY, identity_for_target, strict_refusal
 from ..identity.policy import is_strict
-from ..identity.refusal import IDENTITY_UNAVAILABLE, IdentityRefused
 from ..utils.git_import import Repo
-from ._git_env import TOKEN_ENV_VAR, TOKEN_HELPER_VALUE
 from ._github_token import resolve_github_token
+from ._remote_url import RemoteKind, classify_remote_url
+from ._transport_grant import transport_env
 
 logger = logging.getLogger(__name__)
 IDENTITY_PREFIX = "identity:"
 
 __all__ = [
-    "CREDENTIAL_OVERRIDES",
-    "TOKEN_ENV_VAR",
-    "TOKEN_HELPER",
     "PushAuth",
     "configured_push_url",
     "is_github_https",
@@ -34,23 +29,22 @@ __all__ = [
     "run_push",
 ]
 
-HELPER_RESET = "credential.helper="
-TOKEN_HELPER = "credential.helper=" + TOKEN_HELPER_VALUE
-CREDENTIAL_OVERRIDES = (HELPER_RESET, TOKEN_HELPER)
-
 _SOURCE_LABELS = {"env": "GITHUB_TOKEN environment variable"}
 
 
 @dataclass(frozen=True)
 class PushAuth:
-    """A resolved server token and where it came from (identity or env)."""
+    """The identity (and bound repos) that authenticate one network git call."""
 
-    token: str = field(repr=False)
     source: str
+    targets: tuple[str, ...] = ()
 
-    def env(self) -> dict[str, str]:
-        """Extra environment for the single authenticated git call."""
-        return {TOKEN_ENV_VAR: self.token, "GIT_TERMINAL_PROMPT": "0"}
+    @property
+    def credential_identity(self) -> str:
+        """Identity name the broker must hand back for this call."""
+        if self.source.startswith(IDENTITY_PREFIX):
+            return self.source.removeprefix(IDENTITY_PREFIX)
+        return LEGACY_IDENTITY
 
     def success_note(self) -> str:
         if self.source.startswith(IDENTITY_PREFIX):
@@ -77,39 +71,31 @@ def configured_push_url(repo: Repo, remote: str) -> str:
 
 
 def is_github_https(url: str) -> bool:
-    parts = urlsplit(url)
-    return parts.scheme == "https" and parts.hostname == "github.com"
+    return classify_remote_url(url) is RemoteKind.HTTPS_GITHUB
 
 
 def resolve_identity_auth(url: str) -> PushAuth | None:
-    """Identity token for a GitHub HTTPS URL; None when none is mapped.
+    """Identity auth for a GitHub HTTPS URL; None when none is mapped.
+
+    GitHub App identities qualify: their installation token is minted by the
+    broker when the helper asks, never ambient.
 
     Raises:
         IdentityRefused: the identity map or env file is unusable
-            (``IDENTITY_UNAVAILABLE``), or the identity is a GitHub App
-            (App tokens need the async broker; git transport for them lands
-            with the credential helper, never an ambient token).
+            (``IDENTITY_UNAVAILABLE``).
     """
-    if not is_github_https(url):
+    slug = slug_from_url(url) if is_github_https(url) else None
+    if slug is None:
         return None
-    slug = slug_from_url(url)
     identity = identity_for_target(slug)
-    if identity is not None and identity.app is not None:
-        raise IdentityRefused(
-            IDENTITY_UNAVAILABLE,
-            slug,
-            identity.name,
-            "GitHub App identities cannot use git transport yet (credential "
-            "helper pending)",
-        )
-    if identity is not None and identity.token:
-        logger.info("Git transport using identity %s", identity.name)
-        return PushAuth(identity.token, f"{IDENTITY_PREFIX}{identity.name}")
-    return None
+    if identity is None or not (identity.app is not None or identity.token):
+        return None
+    logger.info("Git transport using identity %s", identity.name)
+    return PushAuth(f"{IDENTITY_PREFIX}{identity.name}", (slug,))
 
 
 def resolve_push_auth(repo: Repo, url: str) -> PushAuth | None:
-    """Token auth for a GitHub HTTPS push URL, else None (system git as-is).
+    """Auth for a GitHub HTTPS push URL, else None (system git as-is).
 
     Raises:
         IdentityRefused: strict mode and no identity applies to the push URL
@@ -117,17 +103,17 @@ def resolve_push_auth(repo: Repo, url: str) -> PushAuth | None:
             unusable (``IDENTITY_UNAVAILABLE``).
     """
     auth = resolve_identity_auth(url)
-    if auth is not None or not is_github_https(url):
+    slug = slug_from_url(url) if is_github_https(url) else None
+    if auth is not None or slug is None:
         return auth
-    resolved = resolve_github_token(repo)
-    if resolved is None and is_strict():
-        raise strict_refusal(slug_from_url(url))
-    return PushAuth(*resolved) if resolved else None
+    if resolve_github_token(repo) is None:
+        if is_strict():
+            raise strict_refusal(slug)
+        return None
+    return PushAuth("env", (slug,))
 
 
 def run_push(repo: Repo, args: list[str], auth: PushAuth | None) -> None:
-    """Run ``git push`` through GitPython, with the per-call helper when authed."""
-    if auth is None:
-        repo.git.push(*args)
-        return
-    repo.git(c=list(CREDENTIAL_OVERRIDES)).push(*args, env=auth.env())
+    """Run ``git push`` through GitPython, with the credential helper when authed."""
+    with transport_env(auth) as extra:
+        repo.git.push(*args, **extra)

@@ -6,8 +6,8 @@ from ..identity.refusal import IdentityRefused
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
 from ._transport_auth import (
-    auth_kwargs,
     submodule_transport_auth,
+    transport_env,
     url_transport_auth,
 )
 from .error_text import clean_git_error_text
@@ -102,7 +102,8 @@ def git_submodule_add(
         if branch:
             args.extend(["--branch", branch])
         args.extend([url, path])
-        repo.git.submodule(*args, **auth_kwargs(url_transport_auth(url)))
+        with transport_env(url_transport_auth(url)) as extra:
+            repo.git.submodule(*args, **extra)
         branch_info = f" (branch: {branch})" if branch else ""
         return f"✅ Submodule added at '{path}' from {url}{branch_info}"
     except IdentityRefused as refusal:
@@ -145,7 +146,8 @@ def git_submodule_update(
             if on
         ]
         args = ["update", *(f"--{name}" for name in flags), *(paths or [])]
-        repo.git.submodule(*args, **auth_kwargs(submodule_transport_auth(repo)))
+        with transport_env(submodule_transport_auth(repo)) as extra:
+            repo.git.submodule(*args, **extra)
         scope = ", ".join(paths) if paths else "all submodules"
         flag_info = f" [{', '.join(flags)}]" if flags else ""
         return f"✅ Submodules updated{flag_info}: {scope}"
@@ -176,7 +178,8 @@ def git_submodule_sync(
         args = ["sync"]
         if recursive:
             args.append("--recursive")
-        repo.git.submodule(*args, **auth_kwargs(submodule_transport_auth(repo)))
+        with transport_env(submodule_transport_auth(repo)) as extra:
+            repo.git.submodule(*args, **extra)
         recursive_info = " (recursive)" if recursive else ""
         return f"✅ Submodule URLs synced from .gitmodules{recursive_info}"
     except IdentityRefused as refusal:

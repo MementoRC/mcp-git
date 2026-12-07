@@ -1,32 +1,28 @@
 """Credentials for non-push network ops: fetch, pull, clone, submodules (#362).
 
 Strict mode: refuse non-HTTPS-GitHub remotes and unmapped GitHub repos.
-Non-strict mode: a mapped repo authenticates with its identity token (the same
-per-call mechanism push uses); an unmapped repo returns ``None`` so git falls
-through to the system helpers as before. PART 2 replaces the per-call token
-with the credential helper, which resolves per request.
+Non-strict mode: a mapped repo authenticates through its identity (the same
+per-call credential helper push uses); an unmapped repo returns ``None`` so git
+falls through to the system helpers as before.
 """
 
 from ..identity import slug_from_url
 from ..identity.broker import strict_refusal
 from ..identity.policy import is_strict
 from ..identity.refusal import IDENTITY_UNAVAILABLE, IdentityRefused
-from ..utils.git_import import GitCommandError, Repo
+from ..utils.git_import import Repo
 from ._push_auth import PushAuth, is_github_https, resolve_identity_auth
 from ._remote_url import effective_remote_url, ensure_strict_transport
+from ._submodule_urls import collect_submodule_urls
+from ._transport_grant import transport_env
 
 __all__ = [
-    "auth_kwargs",
     "ensure_push_transport",
     "remote_transport_auth",
     "submodule_transport_auth",
+    "transport_env",
     "url_transport_auth",
 ]
-
-
-def auth_kwargs(auth: PushAuth | None) -> dict[str, dict[str, str]]:
-    """Per-call ``env=`` kwarg for GitPython (empty when there is no auth)."""
-    return {"env": auth.env()} if auth is not None else {}
 
 
 def url_transport_auth(url: str) -> PushAuth | None:
@@ -54,31 +50,28 @@ def ensure_push_transport(repo: Repo, remote: str) -> None:
         ensure_strict_transport(effective_remote_url(repo, remote, push=True))
 
 
-def _submodule_urls(repo: Repo) -> list[str]:
-    try:
-        out = repo.git.config("--file", ".gitmodules", "--get-regexp", r"\.url$")
-    except GitCommandError:
-        return []  # no .gitmodules, or no submodule urls
-    return [line.split(None, 1)[1] for line in out.splitlines() if " " in line]
-
-
-def submodule_transport_auth(repo: Repo) -> PushAuth | None:
-    """One auth for every GitHub submodule URL of *repo* (``.gitmodules``).
-
-    A single per-call token cannot serve submodules owned by different
-    identities, so a mix is refused until the credential helper lands.
-    """
-    urls = _submodule_urls(repo)
-    for url in urls:
-        ensure_strict_transport(url)
-    auths = [url_transport_auth(u) for u in urls if is_github_https(u)]
-    sources = {a.source if a else None for a in auths}
-    if len(sources) > 1:
+def _merge(auths: list[PushAuth | None]) -> PushAuth | None:
+    if len({a.source if a else None for a in auths}) > 1:
         raise IdentityRefused(
             IDENTITY_UNAVAILABLE,
             None,
             None,
-            "submodules map to different identities; one credential per call "
-            "until the credential helper lands",
+            "submodules map to different identities; one identity per call",
         )
-    return next((a for a in auths if a is not None), None)
+    present = [a for a in auths if a is not None]
+    if not present:
+        return None
+    targets = tuple(dict.fromkeys(t for a in present for t in a.targets))
+    return PushAuth(present[0].source, targets)
+
+
+def submodule_transport_auth(repo: Repo) -> PushAuth | None:
+    """One auth for every GitHub submodule of *repo* (relative and nested included).
+
+    A call carries a single identity, so submodules owned by different
+    identities are refused.
+    """
+    urls = collect_submodule_urls(repo)
+    for url in urls:
+        ensure_strict_transport(url)
+    return _merge([url_transport_auth(u) for u in urls if is_github_https(u)])

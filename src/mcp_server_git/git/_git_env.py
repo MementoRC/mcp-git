@@ -14,9 +14,13 @@ child. The one place the final merged mapping is visible is the module-level
 """
 
 import logging
+import shlex
+import sys
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
+from ..identity.credential_wire import ENV_NONCE, ENV_SOCKET, HELPER_MODULE
 from ..identity.env_policy import SIGNING_SUBCOMMANDS, build_child_env
 from ..identity.policy import is_strict
 from ..utils.git_import import git as _gitpython
@@ -25,22 +29,19 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "NETWORK_SUBCOMMANDS",
-    "TOKEN_ENV_VAR",
-    "TOKEN_HELPER_VALUE",
     "git_env",
     "git_subcommand",
     "install_git_env_hook",
     "injected_helper_entries",
 ]
 
-TOKEN_ENV_VAR = "MCP_GIT_PUSH_TOKEN"
-TOKEN_HELPER_VALUE = (
-    '!f() { echo username=x-access-token; echo "password=$' + TOKEN_ENV_VAR + '"; }; f'
-)
 NETWORK_SUBCOMMANDS = frozenset(
     {"fetch", "pull", "push", "clone", "submodule", "ls-remote"}
 )
 
+# Absolute dir holding ``mcp_server_git``: the helper runs in the repo's cwd, where
+# a relative PYTHONPATH (``src``) would not resolve.
+_PACKAGE_ROOT = str(Path(__file__).resolve().parents[2])
 _VALUE_OPTIONS = frozenset({"-c", "-C", "--git-dir", "--work-tree", "--namespace"})
 _REFUSING_SSH = (
     "echo 'mcp-git: SSH transport is disabled (strict identity mode)' >&2; exit 1 #"
@@ -62,24 +63,30 @@ def git_subcommand(command: Any) -> str | None:
 
 
 def injected_helper_entries(env: Mapping[str, str]) -> list[tuple[str, str]]:
-    """HOOK: config entries that install the per-call credential helper.
+    """Config entries that install the per-call socket credential helper.
 
-    PART 1: the one-shot env-token helper when the call carries
-    ``MCP_GIT_PUSH_TOKEN``, scoped to github.com so the token cannot follow a
-    redirect or submodule to another host. PART 2 replaces this body with the
-    socket credential helper (``--socket <path> <nonce>``).
+    Only a call that carries a grant (socket path + nonce in *env*, set by
+    ``credential_grant``) gets them: the ``credential.helper=`` reset, then the
+    helper. ``-P`` keeps the repo's cwd off the helper's ``sys.path`` and the
+    absolute ``PYTHONPATH`` prefix keeps the package importable from it. The
+    helper holds no token: it asks the server, which checks the nonce and the
+    requested host/path.
     """
-    if not env.get(TOKEN_ENV_VAR):
+    if not (env.get(ENV_SOCKET) and env.get(ENV_NONCE)):
         return []
-    return [("credential.https://github.com.helper", TOKEN_HELPER_VALUE)]
+    helper = (
+        f"!PYTHONPATH={shlex.quote(_PACKAGE_ROOT)}${{PYTHONPATH:+:$PYTHONPATH}} "
+        f"{shlex.quote(sys.executable)} -P -m {HELPER_MODULE}"
+    )
+    return [("credential.helper", ""), ("credential.helper", helper)]
 
 
 def _network_entries(env: Mapping[str, str], strict: bool) -> list[tuple[str, str]]:
     helper = injected_helper_entries(env)
     if not (strict or helper):
         return []  # non-strict, unmapped: system helpers keep working
-    entries = [("credential.helper", ""), ("core.askPass", "")]
-    entries += helper
+    entries = helper or [("credential.helper", "")]
+    entries.append(("core.askPass", ""))
     entries.append(("credential.useHttpPath", "true"))
     if strict:
         entries += [("protocol.ssh.allow", "never"), ("protocol.git.allow", "never")]

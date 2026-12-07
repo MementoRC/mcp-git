@@ -12,11 +12,7 @@ from pathlib import Path
 import git
 import pytest
 
-from mcp_server_git.git._git_env import (
-    TOKEN_ENV_VAR,
-    git_env,
-    git_subcommand,
-)
+from mcp_server_git.git._git_env import git_env, git_subcommand
 from mcp_server_git.git._remote_ops import git_clone, git_fetch, git_pull
 from mcp_server_git.git._remote_url import (
     RemoteKind,
@@ -26,6 +22,8 @@ from mcp_server_git.git._remote_url import (
 from mcp_server_git.git._submodule_ops import git_submodule_add, git_submodule_update
 from mcp_server_git.git.operations import git_push
 from mcp_server_git.identity.broker import strict_refusal
+from mcp_server_git.identity.credential_server import credential_grant
+from mcp_server_git.identity.credential_wire import ENV_NONCE, ENV_SOCKET, HELPER_MODULE
 from mcp_server_git.identity.env_policy import CHILD_STRIP
 from mcp_server_git.utils.tool_failure import ToolFailure
 
@@ -269,15 +267,16 @@ def test_git_env_runs_planted_helper_when_non_strict_and_no_identity_token(
     assert marker.exists()
 
 
-def test_git_env_serves_token_to_github_only_when_token_in_env(
+def test_git_env_serves_token_to_github_only_when_grant_in_env(
     tmp_path, monkeypatch, isolated_env
 ):
     _configure(tmp_path, monkeypatch, strict=False, mapped=True)
     marker = _planted_helper(isolated_env, tmp_path)
-    env = git_env(["git", "fetch"], extra={TOKEN_ENV_VAR: BOT_TOKEN})
 
-    github = _credential_fill(env, "github.com", tmp_path)
-    other = _credential_fill(env, "gitlab.example.com", tmp_path)
+    with credential_grant("bot", ("acme/widget",)) as grant:
+        env = git_env(["git", "fetch"], extra=grant)
+        github = _credential_fill(env, "github.com", tmp_path)
+        other = _credential_fill(env, "gitlab.example.com", tmp_path)
 
     assert f"password={BOT_TOKEN}" in github.stdout
     assert BOT_TOKEN not in other.stdout
@@ -450,12 +449,14 @@ def test_fetch_and_pull_use_identity_token_when_repo_mapped(
         dump.unlink(missing_ok=True)
         assert op(repo).startswith("✅")
         env = _dumped(dump)
-        assert env[TOKEN_ENV_VAR] == BOT_TOKEN
+        assert {ENV_SOCKET, ENV_NONCE} <= set(env)
         assert ("credential.helper", "") in _config_pairs(env)
+        assert any(HELPER_MODULE in value for _, value in _config_pairs(env))
+        assert BOT_TOKEN not in dump.read_text()
         assert OWNER_TOKEN not in dump.read_text() or not strict
 
 
-def test_clone_and_submodule_add_use_identity_token_when_repo_mapped(
+def test_clone_and_submodule_add_use_identity_grant_when_repo_mapped(
     tmp_path, monkeypatch
 ):
     _configure(tmp_path, monkeypatch, strict=False, mapped=True)
@@ -463,12 +464,13 @@ def test_clone_and_submodule_add_use_identity_token_when_repo_mapped(
     dump = _stub_git(tmp_path, monkeypatch, stop_at_network=True)
 
     git_clone(GITHUB_URL, str(tmp_path / "copy"))
-    assert _dumped(dump)[TOKEN_ENV_VAR] == BOT_TOKEN
+    assert ENV_NONCE in _dumped(dump)
 
     dump.unlink()
     result = git_submodule_add(repo, GITHUB_URL, "vendor/dep")
     assert result.startswith("✅")
-    assert _dumped(dump)[TOKEN_ENV_VAR] == BOT_TOKEN
+    assert ENV_NONCE in _dumped(dump)
+    assert BOT_TOKEN not in dump.read_text()
 
 
 def test_fetch_leaves_system_helpers_when_non_strict_and_repo_unmapped(
@@ -481,7 +483,7 @@ def test_fetch_leaves_system_helpers_when_non_strict_and_repo_unmapped(
     assert git_fetch(repo).startswith("✅")
 
     env = _dumped(dump)
-    assert TOKEN_ENV_VAR not in env
+    assert ENV_NONCE not in env
     assert _config_pairs(env) == []
 
 

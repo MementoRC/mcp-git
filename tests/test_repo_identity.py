@@ -160,7 +160,7 @@ def test_resolve_push_auth_skips_identity_token_when_url_unmapped_but_origin_map
     monkeypatch.setenv("GITHUB_TOKEN", ENV_TOKEN)
     auth = resolve_push_auth(_mapped_repo(tmp_path), "https://github.com/fork/repo")
     assert auth is not None
-    assert (auth.token, auth.source) == (ENV_TOKEN, "env")
+    assert (auth.source, auth.targets) == ("env", ("fork/repo",))
 
 
 def test_execute_registered_tool_returns_error_result_when_identity_map_invalid(
@@ -233,7 +233,7 @@ def test_resolve_push_auth_prefers_identity_token_when_repo_mapped(
     url = "https://github.com/MementoRC/Roth_Planner.git"
     auth = resolve_push_auth(_mapped_repo(tmp_path), url)
     assert auth is not None
-    assert (auth.token, auth.source) == (BOT_TOKEN, "identity:bot")
+    assert (auth.source, auth.targets) == ("identity:bot", ("MementoRC/Roth_Planner",))
     assert "identity: bot" in auth.success_note()
 
 
@@ -244,7 +244,7 @@ def test_resolve_push_auth_uses_env_token_when_repo_unmapped(
     repo = _mapped_repo(tmp_path, "git@github.com:other/repo.git")
     auth = resolve_push_auth(repo, "https://github.com/other/repo")
     assert auth is not None
-    assert (auth.token, auth.source) == (ENV_TOKEN, "env")
+    assert (auth.source, auth.targets) == ("env", ("other/repo",))
 
 
 def test_resolve_gpg_key_returns_identity_key_when_no_explicit_key(

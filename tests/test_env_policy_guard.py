@@ -19,13 +19,12 @@ GIT_NETWORK_METHODS = {"fetch", "pull", "push", "clone", "submodule", "ls_remote
 # GitPython constructors / escape hatches. Every child they start still passes
 # through the git.cmd.safer_popen hook (git/_git_env.py), which replaces env.
 GITPYTHON_ALLOWLIST: dict[tuple[str, str], str] = {
-    ("git/_push_auth.py", "repo.git()"): "per-call -c credential override for push",
-    ("git/_remote_ops.py", "Repo.clone_from"): "no repo yet; env= only adds identity",
+    ("git/_remote_ops.py", "Repo.clone_from"): "no repo yet; env= only adds grant",
 }
 # Network-capable GitPython calls: each must authenticate through the
 # transport-auth gate (strict refusal, identity token) before running.
 GIT_NETWORK_ALLOWLIST: dict[tuple[str, str], str] = {
-    ("git/_push_auth.py", "git.push"): "run_push: resolve_push_auth + helper reset",
+    ("git/_push_auth.py", "git.push"): "run_push: resolve_push_auth + socket helper",
     ("git/_push_ops.py", "git.push"): "_push_regular: ensure_push_transport first",
     ("git/_remote_url.py", "git.ls_remote"): "--get-url expands a URL locally",
     ("git/_remote_ops.py", "git.pull"): "remote_transport_auth",
@@ -188,7 +187,7 @@ def _scan_gitpython() -> list[tuple[str, str, ast.Call]]:
 
 def test_scan_gitpython_finds_known_sites_when_walking_source_tree():
     names = {name for _, name, _ in _scan_gitpython()}
-    assert {"git.push", "git.status", "repo.git()", "Repo.clone_from"} <= names
+    assert {"git.push", "git.status", "Repo.clone_from"} <= names
 
 
 def test_every_gitpython_constructor_site_is_allowlisted_with_a_reason():
