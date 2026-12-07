@@ -2,9 +2,15 @@
 
 from pathlib import Path
 
+from ..identity.refusal import IdentityRefused
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
 from ._push_ops import git_push
+from ._transport_auth import (
+    auth_kwargs,
+    remote_transport_auth,
+    url_transport_auth,
+)
 from .error_text import clean_git_error_text
 
 __all__ = [
@@ -38,10 +44,13 @@ def git_pull(
 
         # Perform pull
         flags = ["--ff-only"] if ff_only else []
-        result = repo.git.pull(*flags, remote, branch)
+        extra = auth_kwargs(remote_transport_auth(repo, remote))
+        result = repo.git.pull(*flags, remote, branch, **extra)
 
         return f"✅ Successfully pulled from {remote}/{branch}\n{result}"
 
+    except IdentityRefused as refusal:
+        return refusal.as_failure()
     except GitCommandError as e:
         error_text = clean_git_error_text(e.stderr, "stderr")
         if "Authentication failed" in error_text:
@@ -152,21 +161,21 @@ def git_clone(
                 f"Target path already exists and is not empty: {target_path}"
             )
 
-        multi_options = []
-        if branch:
-            multi_options.append(f"--branch={branch}")
-        if depth is not None:
-            multi_options.append(f"--depth={depth}")
-        if single_branch:
-            multi_options.append("--single-branch")
-        if recurse_submodules:
-            multi_options.append("--recurse-submodules")
+        multi_options = [
+            *([f"--branch={branch}"] if branch else []),
+            *([f"--depth={depth}"] if depth is not None else []),
+            *(["--single-branch"] if single_branch else []),
+            *(["--recurse-submodules"] if recurse_submodules else []),
+        ]
 
-        Repo.clone_from(repo_url, target_path, multi_options=multi_options)
+        extra = auth_kwargs(url_transport_auth(repo_url))
+        Repo.clone_from(repo_url, target_path, multi_options=multi_options, **extra)
 
         return f"✅ Cloned {repo_url} to {target_path}"
     except ValueError:
         raise
+    except IdentityRefused as refusal:
+        return refusal.as_failure()
     except GitCommandError as e:
         return fail(
             f"❌ Clone failed (exit {e.status}): {clean_git_error_text(e.stderr, 'stderr')}"
@@ -189,7 +198,7 @@ def git_fetch(
         if prune:
             args.append("--prune")
 
-        repo.git.fetch(*args)
+        repo.git.fetch(*args, **auth_kwargs(remote_transport_auth(repo, remote)))
 
         if branch:
             return f"✅ Successfully fetched {remote}/{branch}" + (
@@ -199,6 +208,8 @@ def git_fetch(
             return f"✅ Successfully fetched from {remote}" + (
                 " (with prune)" if prune else ""
             )
+    except IdentityRefused as refusal:
+        return refusal.as_failure()
     except GitCommandError as e:
         return fail(f"❌ Fetch failed: {clean_git_error_text(e.stderr, 'stderr')}")
     except Exception as e:

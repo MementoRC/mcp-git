@@ -11,6 +11,7 @@ from .app_tokens import app_credential
 from .config import (
     IdentityError,
     RepoIdentity,
+    config_path,
     identity_default,
     identity_for_owner,
     identity_for_slug,
@@ -23,14 +24,18 @@ __all__ = ["identity_for_target", "resolve", "strict_refusal"]
 
 LEGACY_IDENTITY = "legacy-env"
 _NO_TOKEN_HINT = "GitHub token not configured. Set GITHUB_TOKEN environment variable."
-_STRICT_HINT = (
-    "Map the repo or owner to an identity, or mark a default identity, in "
-    "~/.config/mcp-git/identities.toml"
-)
+
+
+def _strict_hint() -> str:
+    """Hint naming the identity map actually in use (MCP_GIT_IDENTITIES or default)."""
+    return (
+        "Map the repo or owner to an identity, or mark a default identity, in "
+        f"{config_path()}"
+    )
 
 
 def strict_refusal(target: str | None) -> IdentityRefused:
-    return IdentityRefused(NO_AGENT_IDENTITY, target, None, _STRICT_HINT)
+    return IdentityRefused(NO_AGENT_IDENTITY, target, None, _strict_hint())
 
 
 def _mapped(target: str | None) -> RepoIdentity | None:

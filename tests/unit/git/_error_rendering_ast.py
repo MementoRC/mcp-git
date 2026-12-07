@@ -45,6 +45,16 @@ _PREDICATE_HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
         "a missing path on one side of a three-way merge is normal (added/"
         "deleted file), not an error -- returns present=False",
     ),
+    ("_remote_url.py", "_probe"): (
+        "return None",
+        "one attempt at resolving a remote's effective URL; failure means "
+        "'try the next resolver', not a failed op",
+    ),
+    ("_transport_auth.py", "_submodule_urls"): (
+        "return []",
+        "`git config --get-regexp` exits 1 when there is no .gitmodules or no "
+        "submodule url; that means 'no submodules', not a failed op",
+    ),
 }
 
 

@@ -12,6 +12,7 @@ import git
 import pytest
 
 from mcp_server_git.github.cli import gh_close_pr
+from mcp_server_git.identity.policy import reset_policy
 from mcp_server_git.utils.tool_failure import ToolFailure
 
 IDENTITY_TOKEN = "ghp_" + "i" * 36
@@ -119,6 +120,8 @@ async def test_gh_close_pr_refuses_before_spawn_when_strict_and_no_identity(
     monkeypatch.setenv("MCP_GIT_IDENTITIES", str(cfg))
     monkeypatch.setenv("GITHUB_TOKEN", OWNER_TOKEN)
     monkeypatch.setenv("GH_TOKEN", OWNER_TOKEN)
+    # The repo fixture's git calls already pinned the (non-strict) startup policy.
+    reset_policy()
 
     result = await gh_close_pr(repo, 7)
 

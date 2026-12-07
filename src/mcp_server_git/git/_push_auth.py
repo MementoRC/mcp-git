@@ -16,6 +16,7 @@ from ..identity.broker import identity_for_target, strict_refusal
 from ..identity.policy import is_strict
 from ..identity.refusal import IDENTITY_UNAVAILABLE, IdentityRefused
 from ..utils.git_import import Repo
+from ._git_env import TOKEN_ENV_VAR, TOKEN_HELPER_VALUE
 from ._github_token import resolve_github_token
 
 logger = logging.getLogger(__name__)
@@ -28,16 +29,13 @@ __all__ = [
     "PushAuth",
     "configured_push_url",
     "is_github_https",
+    "resolve_identity_auth",
     "resolve_push_auth",
     "run_push",
 ]
 
-TOKEN_ENV_VAR = "MCP_GIT_PUSH_TOKEN"
 HELPER_RESET = "credential.helper="
-TOKEN_HELPER = (
-    "credential.helper=!f() { echo username=x-access-token; "
-    'echo "password=$' + TOKEN_ENV_VAR + '"; }; f'
-)
+TOKEN_HELPER = "credential.helper=" + TOKEN_HELPER_VALUE
 CREDENTIAL_OVERRIDES = (HELPER_RESET, TOKEN_HELPER)
 
 _SOURCE_LABELS = {"env": "GITHUB_TOKEN environment variable"}
@@ -83,6 +81,33 @@ def is_github_https(url: str) -> bool:
     return parts.scheme == "https" and parts.hostname == "github.com"
 
 
+def resolve_identity_auth(url: str) -> PushAuth | None:
+    """Identity token for a GitHub HTTPS URL; None when none is mapped.
+
+    Raises:
+        IdentityRefused: the identity map or env file is unusable
+            (``IDENTITY_UNAVAILABLE``), or the identity is a GitHub App
+            (App tokens need the async broker; git transport for them lands
+            with the credential helper, never an ambient token).
+    """
+    if not is_github_https(url):
+        return None
+    slug = slug_from_url(url)
+    identity = identity_for_target(slug)
+    if identity is not None and identity.app is not None:
+        raise IdentityRefused(
+            IDENTITY_UNAVAILABLE,
+            slug,
+            identity.name,
+            "GitHub App identities cannot use git transport yet (credential "
+            "helper pending)",
+        )
+    if identity is not None and identity.token:
+        logger.info("Git transport using identity %s", identity.name)
+        return PushAuth(identity.token, f"{IDENTITY_PREFIX}{identity.name}")
+    return None
+
+
 def resolve_push_auth(repo: Repo, url: str) -> PushAuth | None:
     """Token auth for a GitHub HTTPS push URL, else None (system git as-is).
 
@@ -91,25 +116,12 @@ def resolve_push_auth(repo: Repo, url: str) -> PushAuth | None:
             (``NO_AGENT_IDENTITY``), or the identity map or env file is
             unusable (``IDENTITY_UNAVAILABLE``).
     """
-    if not is_github_https(url):
-        return None
-    slug = slug_from_url(url)
-    identity = identity_for_target(slug)
-    if identity is not None and identity.app is not None:
-        # App tokens need the async broker; git transport lands with PR 1b's
-        # credential helper. Never fall through to an ambient token.
-        raise IdentityRefused(
-            IDENTITY_UNAVAILABLE,
-            slug,
-            identity.name,
-            "GitHub App identities cannot push yet (credential helper pending)",
-        )
-    if identity is not None and identity.token:
-        logger.info("Push using identity %s", identity.name)
-        return PushAuth(identity.token, f"{IDENTITY_PREFIX}{identity.name}")
+    auth = resolve_identity_auth(url)
+    if auth is not None or not is_github_https(url):
+        return auth
     resolved = resolve_github_token(repo)
     if resolved is None and is_strict():
-        raise strict_refusal(slug)
+        raise strict_refusal(slug_from_url(url))
     return PushAuth(*resolved) if resolved else None
 
 
