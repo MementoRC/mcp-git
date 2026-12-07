@@ -1,5 +1,6 @@
 """Git operations for MCP Git Server"""
 
+from . import _git_env as _git_env  # installs the GitPython child-env hook (#362)
 from .models import (
     GitAbort,
     GitAdd,

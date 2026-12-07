@@ -45,6 +45,26 @@ _PREDICATE_HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
         "a missing path on one side of a three-way merge is normal (added/"
         "deleted file), not an error -- returns present=False",
     ),
+    ("_remote_url.py", "_probe"): (
+        "return []",
+        "one attempt at resolving a remote's effective URL; failure means "
+        "'try the next resolver', not a failed op",
+    ),
+    ("_submodule_urls.py", "_local_override"): (
+        "return None",
+        "`git config --get` exits 1 when the submodule is not initialized; "
+        "that means 'no local override', not a failed op",
+    ),
+    ("_submodule_urls.py", "default_remote_url"): (
+        "pass",
+        "`git config --get` exits 1 when the branch tracks nothing; that means "
+        "'use origin', not a failed op",
+    ),
+    ("_submodule_urls.py", "_entries"): (
+        "return []",
+        "`git config --get-regexp` exits 1 when there is no .gitmodules or no "
+        "submodule url; that means 'no submodules', not a failed op",
+    ),
 }
 
 

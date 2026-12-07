@@ -4,18 +4,18 @@ import logging
 import re
 import subprocess
 
-from ..identity.env_policy import build_child_env
 from ..identity.refusal import IdentityRefused
 from ..utils.credential_helpers import credential_hint
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
+from ._git_env import git_env
 from ._push_auth import (
     PushAuth,
     configured_push_url,
     is_github_https,
-    resolve_push_auth,
     run_push,
 )
+from ._transport_auth import push_transport_auth
 from .error_text import clean_git_error_text
 
 logger = logging.getLogger(__name__)
@@ -281,7 +281,7 @@ def _push_with_system_git(
             capture_output=True,
             text=True,
             timeout=PUSH_OPERATION_TIMEOUT,
-            env=build_child_env(),
+            env=git_env(cmd),
         )
 
         logger.debug(f"🔍 DEBUG: System git return code: {result.returncode}")
@@ -427,7 +427,7 @@ def git_push(
                 return fail("❌ No active branch found and no branch specified")
 
         url = configured_push_url(repo, remote)
-        auth = resolve_push_auth(repo, url)
+        auth = push_transport_auth(repo, remote, url)
         if refspec is not None:
             return _push_refspec(
                 repo,

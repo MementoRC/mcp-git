@@ -3,9 +3,8 @@ Characterization tests for git_push on GitHub HTTPS remotes (issue #255).
 
 These paths need a credential/network boundary, so the repo is a mock and the
 only patched collaborator is ``subprocess.run`` (the system-git fallback). The token source is driven through the
-``GITHUB_TOKEN`` environment variable. A token push goes through
-``repo.git(c=[...]).push(...)`` (the per-call credential helper, #303), which
-on the mock is ``repo.git.return_value.push``.
+``GITHUB_TOKEN`` environment variable. An authenticated push goes through
+``repo.git.push(..., env=<grant>)`` (socket credential helper, #303/#362).
 """
 
 import subprocess
@@ -15,8 +14,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from git.exc import GitCommandError
 
-from mcp_server_git.git._push_auth import TOKEN_ENV_VAR
 from mcp_server_git.git.operations import git_push
+from mcp_server_git.identity.credential_wire import ENV_NONCE, ENV_SOCKET
 
 URL = "https://github.com/owner/repo.git"
 
@@ -59,9 +58,11 @@ def test_git_push_returns_token_auth_success_when_github_token_set(
         " (dry-run; no remote state modified)"
         "\n🔐 Used server GitHub token (GITHUB_TOKEN environment variable)"
     )
-    push = https_repo.git.return_value.push
+    push = https_repo.git.push
     assert push.call_args.args == ("--set-upstream", "origin", "main", "--dry-run")
-    assert push.call_args.kwargs["env"][TOKEN_ENV_VAR] == "tok1234567890"
+    env = push.call_args.kwargs["env"]
+    assert set(env) == {ENV_SOCKET, ENV_NONCE}
+    assert "tok1234567890" not in "".join(env.values())
     https_repo.remote.return_value.set_url.assert_not_called()
 
 
@@ -69,7 +70,7 @@ def test_git_push_returns_outer_auth_error_without_token_text_when_token_push_fa
     https_repo: MagicMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("GITHUB_TOKEN", "tok1234567890")
-    https_repo.git.return_value.push.side_effect = GitCommandError(
+    https_repo.git.push.side_effect = GitCommandError(
         "push", 1, stderr="Authentication failed"
     )
 
@@ -98,9 +99,7 @@ def test_git_push_returns_permission_denied_when_error_mentions_403(
     https_repo: MagicMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("GITHUB_TOKEN", "tok1234567890")
-    https_repo.git.return_value.push.side_effect = GitCommandError(
-        "push", 1, stderr="error 403"
-    )
+    https_repo.git.push.side_effect = GitCommandError("push", 1, stderr="error 403")
 
     result = git_push(https_repo)
 
@@ -111,7 +110,7 @@ def test_git_push_returns_rejected_hint_when_token_push_non_fast_forward(
     https_repo: MagicMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("GITHUB_TOKEN", "tok1234567890")
-    https_repo.git.return_value.push.side_effect = GitCommandError(
+    https_repo.git.push.side_effect = GitCommandError(
         "push", 1, stderr="! [rejected] (non-fast-forward)"
     )
 
@@ -126,9 +125,7 @@ def test_git_push_returns_exit_code_failure_when_token_push_fails_otherwise(
     https_repo: MagicMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("GITHUB_TOKEN", "tok1234567890")
-    https_repo.git.return_value.push.side_effect = GitCommandError(
-        "push", 7, stderr="boom"
-    )
+    https_repo.git.push.side_effect = GitCommandError("push", 7, stderr="boom")
 
     result = git_push(https_repo)
 
@@ -139,7 +136,7 @@ def test_git_push_returns_push_error_when_unexpected_exception_raised(
     https_repo: MagicMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("GITHUB_TOKEN", "tok1234567890")
-    https_repo.git.return_value.push.side_effect = RuntimeError("kaboom")
+    https_repo.git.push.side_effect = RuntimeError("kaboom")
 
     result = git_push(https_repo)
 

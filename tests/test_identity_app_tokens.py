@@ -314,16 +314,16 @@ def test_identity_for_slug_carries_commit_attribution_when_app_configures_it(
     )
 
 
-def test_resolve_push_auth_refuses_when_identity_is_an_app(
+def test_resolve_push_auth_returns_identity_auth_when_identity_is_an_app(
     tmp_path, monkeypatch, rsa_key
 ):
     from mcp_server_git.git._push_auth import resolve_push_auth
 
     monkeypatch.setenv("GITHUB_TOKEN", "ghp_" + "a" * 36)
     _config(tmp_path, monkeypatch, rsa_key[0], 'repos = ["acme/repo"]')
-    with pytest.raises(IdentityRefused) as exc:
-        resolve_push_auth(None, "https://github.com/acme/repo.git")  # type: ignore[arg-type]
-    assert exc.value.code == IDENTITY_UNAVAILABLE
+    auth = resolve_push_auth(None, "https://github.com/acme/repo.git")  # type: ignore[arg-type]
+    assert auth is not None
+    assert (auth.source, auth.targets) == ("identity:app-bot", ("acme/repo",))
 
 
 def test_redact_masks_jwt_when_embedded_in_text(rsa_key):
