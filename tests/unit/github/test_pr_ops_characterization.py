@@ -6,11 +6,12 @@ behaviour-preserving. Only the ``github_client_context`` boundary (or the
 ``_run_gh_command`` subprocess boundary for the CLI op) is faked.
 """
 
+import asyncio
 from unittest.mock import patch
 
 import pytest
 
-from mcp_server_git.github.cli import gh_edit_pr
+from mcp_server_git.github.cli import gh_edit_pr as _gh_edit_pr
 from mcp_server_git.github.pr import github_get_pr_details
 from mcp_server_git.github.pr_actions import github_update_pr
 from mcp_server_git.github.pr_diff import github_get_pr_diff
@@ -19,6 +20,11 @@ PR_CTX = "mcp_server_git.github.pr.github_client_context"
 ACT_CTX = "mcp_server_git.github.pr_actions.github_client_context"
 DIFF_CTX = "mcp_server_git.github.pr_diff.github_client_context"
 GH_RUN = "mcp_server_git.github.cli._run_gh_command"
+
+
+def gh_edit_pr(*args, **kwargs):
+    """Drive the async ``gh_edit_pr`` from the synchronous characterization tests."""
+    return asyncio.run(_gh_edit_pr(*args, **kwargs))
 
 
 class FakeResponse:

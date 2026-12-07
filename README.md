@@ -289,7 +289,7 @@ GIT_COMMITTER_EMAIL=...
 **Which identity served a call**: `git_commit` and authenticated `git_push` results contain an `identity: <name>` line, and every identity use is logged at info level (names only, never tokens).
 
 **Precedence**
-- Push token: identity token, then repo `.env`, `GITHUB_TOKEN`, `gh auth token`. The identity follows the push URL, not `origin`: a push to a fork or second remote uses the identity mapped to that URL's repo, or none.
+- Push token: the identity for the push URL's repo, then its owner, then the default identity; then, only while `[policy] strict` is off, the `GITHUB_TOKEN` environment variable. The repo `.env` and `gh auth token` are no longer read. In strict mode no identity means a `NO_AGENT_IDENTITY` refusal. The identity follows the push URL, not `origin`: a push to a fork or second remote uses the identity mapped to that URL's repo, or none.
 - Commit signing key: explicit `gpg_key_id`, then identity key, then `GPG_SIGNING_KEY`, then `user.signingkey`. Author/committer come from the identity unless `author` is passed. While an identity is active the server does not write any key or user name/email into the repo config.
 - GitHub API tools: when `repo_owner`/`repo_name` match a mapped repo, the identity token is used instead of `GITHUB_TOKEN`.
 

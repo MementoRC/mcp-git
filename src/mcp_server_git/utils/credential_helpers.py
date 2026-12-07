@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
+from ..identity.env_policy import build_child_env
+
 __all__ = [
     "HelperEntry",
     "credential_helper_health",
@@ -89,6 +91,7 @@ def list_credential_helpers(cwd: str | None = None) -> list[HelperEntry]:
         text=True,
         timeout=_CONFIG_TIMEOUT,
         check=False,
+        env=build_child_env(),
     )
     return _parse_entries(result.stdout)
 

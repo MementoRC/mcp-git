@@ -21,8 +21,10 @@ from typing import Any, cast
 from fastmcp import FastMCP
 
 from mcp_server_git.config import config_manager
-from mcp_server_git.identity import identity_scope
+from mcp_server_git.identity import IdentityError, IdentityRefused, identity_scope
+from mcp_server_git.identity.refusal import unavailable
 from mcp_server_git.utils.credential_helpers import credential_helper_health
+from mcp_server_git.utils.redact import redact
 from mcp_server_git.utils.tool_failure import ToolFailure
 
 from ._envelope import build_tool_envelope
@@ -291,7 +293,11 @@ class GitLeanInterface:
                     return self._process_result(result, tool_name)
                 except Exception as e:
                     logger.error(f"Error in {tool_name}: {e}")
-                    return {"error": str(e), "tool": tool_name, "success": False}
+                    return {
+                        "error": redact(str(e)),
+                        "tool": tool_name,
+                        "success": False,
+                    }
 
             return async_wrapper
         else:
@@ -303,7 +309,11 @@ class GitLeanInterface:
                     return self._process_result(result, tool_name)
                 except Exception as e:
                     logger.error(f"Error in {tool_name}: {e}")
-                    return {"error": str(e), "tool": tool_name, "success": False}
+                    return {
+                        "error": redact(str(e)),
+                        "tool": tool_name,
+                        "success": False,
+                    }
 
             return sync_wrapper
 
@@ -365,11 +375,16 @@ class GitLeanInterface:
             )
 
             # Execute tool
-            with identity_scope(parameters):
-                if inspect.iscoroutinefunction(tool_def.implementation):
-                    result = await tool_def.implementation(**parameters)
-                else:
-                    result = tool_def.implementation(**parameters)
+            try:
+                with identity_scope(parameters):
+                    if inspect.iscoroutinefunction(tool_def.implementation):
+                        result = await tool_def.implementation(**parameters)
+                    else:
+                        result = tool_def.implementation(**parameters)
+            except IdentityRefused as refusal:
+                result = refusal.as_failure()
+            except IdentityError as exc:
+                result = unavailable(exc).as_failure()
 
             # Every registered implementation is wrapped by _wrap_tool,
             # which catches exceptions -- including the TypeError for an
@@ -386,7 +401,7 @@ class GitLeanInterface:
             schema = self._schema_cache.get(tool_name, tool_def.schema)
             return build_tool_envelope(tool_name, result, schema)
         except Exception as e:
-            error_message = str(e)
+            error_message = redact(str(e))
             envelope = {
                 "tool": tool_name,
                 "status": "error",

@@ -1,10 +1,10 @@
 """Stash operations for MCP Git Server."""
 
 import logging
-import os
 import re
 import subprocess
 
+from ..identity.env_policy import build_child_env
 from ..utils.git_import import Repo
 from ..utils.tool_failure import fail
 
@@ -28,8 +28,9 @@ _STASH_ID_RE = re.compile(r"^stash@\{\d+\}$")
 
 
 def _clean_git_env() -> dict[str, str]:
-    """Return os.environ without keys that confuse git in worktrees."""
-    return {k: v for k, v in os.environ.items() if k not in _GIT_ENV_KEYS}
+    """Child env without keys that confuse git in worktrees."""
+    env = build_child_env()
+    return {k: v for k, v in env.items() if k not in _GIT_ENV_KEYS}
 
 
 def _run_git(args: list[str], cwd: str) -> subprocess.CompletedProcess[str]:

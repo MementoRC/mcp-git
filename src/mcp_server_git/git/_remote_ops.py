@@ -4,12 +4,10 @@ from pathlib import Path
 
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
-from ._github_token import _get_github_token_from_cli
 from ._push_ops import git_push
 from .error_text import clean_git_error_text
 
 __all__ = [
-    "_get_github_token_from_cli",
     "git_clone",
     "git_push",
     "git_pull",

@@ -9,7 +9,15 @@ from typing import Any
 
 import aiohttp
 
-from ..identity import current_identity
+from ..identity import current_identity, current_target
+from ..identity.broker import (
+    LEGACY_IDENTITY,
+    identity_for_target,
+    resolve,
+    strict_refusal,
+)
+from ..identity.policy import is_strict
+from ..identity.refusal import IDENTITY_UNAVAILABLE, IdentityRefused
 from .graphql_errors import summarize_graphql_errors
 
 logger = logging.getLogger(__name__)
@@ -163,47 +171,61 @@ class GitHubClient:
         return result.get("data", {})
 
 
+def _client_for(token: str) -> GitHubClient | None:
+    """Client for *token*, or None when its format is invalid."""
+    if not GitHubClient._is_valid_github_token(token):
+        logger.warning("⚠️ GitHub token appears to be invalid format")
+        return None
+    # Create aiohttp session (caller is responsible for closing)
+    return GitHubClient(token=token, session=aiohttp.ClientSession())
+
+
 def get_github_client() -> GitHubClient | None:
     """Get GitHub client with the active identity's token, else GITHUB_TOKEN.
 
-    The identity is set by the tool dispatcher for mapped repos (#340).
-    Assumes environment variables have already been loaded by the server.
+    The identity is set by the tool dispatcher for mapped repos (#340). In
+    strict mode no identity is a ``NO_AGENT_IDENTITY`` refusal and the
+    environment is never read. Prefer :func:`github_client_context`, which
+    goes through the credential broker.
+
+    Raises:
+        IdentityRefused: strict mode and no active identity.
     """
     identity = current_identity.get()
     if identity is not None and identity.token:
         logger.info("GitHub API client using identity %s", identity.name)
-        token = identity.token
-    else:
-        token = os.getenv("GITHUB_TOKEN")
-    logger.debug(f"🔑 GITHUB_TOKEN check: {'Found' if token else 'Not found'}")
-
+        return _client_for(identity.token)
+    if is_strict():
+        target = current_target.get()
+        mapped = identity_for_target(target)
+        if mapped is None or not mapped.token:
+            raise strict_refusal(target)
+        return _client_for(mapped.token)
+    token = os.getenv("GITHUB_TOKEN")
     if not token:
-        logger.error(
-            "🔍 No GitHub token found in environment (GITHUB_TOKEN). "
-            "Ensure environment variables are loaded before calling this function."
-        )
-        logger.debug(
-            f"📋 Available env vars starting with 'GITHUB': {[k for k in os.environ.keys() if k.startswith('GITHUB')]}"
-        )
+        logger.error("No GitHub token configured (GITHUB_TOKEN)")
         return None
-
-    if not GitHubClient._is_valid_github_token(token):
-        logger.warning("⚠️ GITHUB_TOKEN appears to be invalid format")
-        return None
-
-    logger.debug("✅ GitHub token found and validated")
-
-    # Create aiohttp session (caller is responsible for closing)
-    session = aiohttp.ClientSession()
-    return GitHubClient(token=token, session=session)
+    return _client_for(token)
 
 
 @asynccontextmanager
 async def github_client_context():
-    """Async context manager for GitHub client with guaranteed resource cleanup."""
+    """Async context manager for GitHub client with guaranteed resource cleanup.
+
+    The token comes from ``identity.broker.resolve`` for the current call's
+    target; a refusal propagates as :class:`IdentityRefused`.
+    """
     client = None
     try:
-        client = get_github_client()
+        credential = await resolve(current_target.get())
+        client = _client_for(credential.token)
+        if not client and credential.identity != LEGACY_IDENTITY:
+            raise IdentityRefused(
+                IDENTITY_UNAVAILABLE,
+                current_target.get(),
+                credential.identity,
+                "Token has an unsupported format. Fix the identity env file.",
+            )
         if not client:
             raise ValueError(
                 "GitHub token not configured. Set GITHUB_TOKEN environment variable."

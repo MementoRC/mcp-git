@@ -11,6 +11,9 @@ from pathlib import Path
 import click
 from dotenv import load_dotenv
 
+from ..identity.env_policy import scrub_server_env
+from ..identity.policy import init_policy
+from ..utils.redact import install_log_redaction
 from .interface import create_git_lean_interface
 
 logger = logging.getLogger(__name__)
@@ -34,6 +37,7 @@ def main(repository: Path | None, verbose: int) -> None:
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
         stream=sys.stderr,
     )
+    install_log_redaction()
 
     # Validate repository path if provided
     if repository:
@@ -49,6 +53,8 @@ def main(repository: Path | None, verbose: int) -> None:
             logger.info(f"Loaded environment variables from {env_file}")
     else:
         load_dotenv()
+    init_policy()  # pin identities.toml [policy] strict for this process (#362)
+    scrub_server_env()  # strict mode: drop owner tokens after dotenv loading
 
     logger.info("Initializing mcp-git-lean server...")
 
