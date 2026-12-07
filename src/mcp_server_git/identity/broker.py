@@ -7,6 +7,7 @@ when ``[policy] strict`` is off, and is never consulted in strict mode.
 
 import os
 
+from .app_tokens import app_credential
 from .config import (
     IdentityError,
     RepoIdentity,
@@ -68,6 +69,8 @@ async def resolve(target: str | None) -> Credential:
             (``IDENTITY_UNAVAILABLE``).
     """
     identity = identity_for_target(target)
+    if identity is not None and identity.app is not None:
+        return await app_credential(identity, target)
     if identity is not None and identity.token:
         return Credential.for_token(identity.token, identity.name)
     if is_strict():
