@@ -21,11 +21,14 @@ REDACTED = "[REDACTED]"
 
 _TOKEN_RE = re.compile(r"\b(?:github_pat|ghp|ghs|gho|ghu|ghr)_[A-Za-z0-9_]+")
 _URL_CRED_RE = re.compile(r"(x-access-token:)[^@\s/]*@", re.IGNORECASE)
+# GitHub App JWTs: base64url header ``eyJ...`` . payload . signature
+_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*")
 
 
 def redact(text: str) -> str:
     """Return *text* with token patterns masked."""
     text = _URL_CRED_RE.sub(rf"\1{REDACTED}@", text)
+    text = _JWT_RE.sub(REDACTED, text)
     return _TOKEN_RE.sub(REDACTED, text)
 
 
