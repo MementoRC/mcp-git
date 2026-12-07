@@ -32,8 +32,20 @@ def resolve_submodule_url(url: str, base: str) -> str:
             return f"{parent}/{url}"
 
 
+def _local_override(repo: Repo, name: str) -> str | None:
+    """The URL of an initialized submodule in ``.git/config``, which git prefers."""
+    try:
+        return repo.git.config("--get", f"submodule.{name}.url").strip() or None
+    except GitCommandError:
+        return None
+
+
 def _entries(repo: Repo) -> list[tuple[str, str]]:
-    """``(path, url)`` for every submodule in the worktree's ``.gitmodules``."""
+    """``(path, url)`` for every submodule, the URL git will actually use.
+
+    ``.gitmodules`` supplies the advertised URL; an initialized submodule's
+    ``.git/config`` URL overrides it.
+    """
     try:
         out = repo.git.config("--file", ".gitmodules", "--get-regexp", _ENTRY_REGEX)
     except GitCommandError:
@@ -44,7 +56,32 @@ def _entries(repo: Repo) -> list[tuple[str, str]]:
         key, _, value = line.partition(" ")
         name, _, field = key.removeprefix("submodule.").rpartition(".")
         (urls if field == "url" else paths)[name] = value
-    return [(paths.get(name, name), url) for name, url in urls.items()]
+    return [
+        (paths.get(name, name), _local_override(repo, name) or url)
+        for name, url in urls.items()
+    ]
+
+
+def default_remote_url(repo: Repo) -> str:
+    """Remote URL git resolves relative submodule URLs against.
+
+    The current branch's tracked remote, else ``origin`` (git's own rule).
+    """
+    remote = "origin"
+    try:
+        tracked = repo.git.config("--get", f"branch.{repo.active_branch.name}.remote")
+        remote = tracked.strip() or remote
+    except (GitCommandError, TypeError):  # no tracking config, or detached HEAD
+        pass
+    return effective_remote_url(repo, remote)
+
+
+def _selected(path: str, paths: list[str] | None) -> bool:
+    if not paths:
+        return True
+    return any(
+        path == p.rstrip("/") or path.startswith(p.rstrip("/") + "/") for p in paths
+    )
 
 
 def _child_repo(root: Path, path: str) -> Repo | None:
@@ -58,16 +95,24 @@ def _child_repo(root: Path, path: str) -> Repo | None:
 
 
 def collect_submodule_urls(
-    repo: Repo, base: str | None = None, depth: int = 0
+    repo: Repo,
+    paths: list[str] | None = None,
+    base: str | None = None,
+    depth: int = 0,
 ) -> list[str]:
-    """Absolute URLs of *repo*'s submodules and of their checked-out submodules."""
-    base = base or effective_remote_url(repo, "origin")
+    """Absolute URLs of *repo*'s submodules and of their checked-out submodules.
+
+    *paths* (top level only) keeps just the submodules a command will touch.
+    """
+    base = base or default_remote_url(repo)
     root = Path(repo.working_dir or ".")
     urls: list[str] = []
     for path, raw in _entries(repo):
+        if depth == 0 and not _selected(path, paths):
+            continue
         url = resolve_submodule_url(raw, base)
         urls.append(url)
         child = _child_repo(root, path) if depth < MAX_DEPTH else None
         if child is not None:
-            urls += collect_submodule_urls(child, url, depth + 1)
+            urls += collect_submodule_urls(child, None, url, depth + 1)
     return urls

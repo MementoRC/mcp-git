@@ -101,6 +101,8 @@ class CredentialServer:
             return _deny(f"broker refused ({refusal.code})")
         except Exception as exc:  # fail closed on any resolver failure
             return _deny(f"broker error ({type(exc).__name__})")
+        if self.registry.lookup(_text(request, "nonce")) is not grant:
+            return _deny("grant revoked while the broker was resolving")
         if credential.identity != grant.identity:
             return _deny("identity changed since the call started")
         return {"ok": True, "password": credential.token}

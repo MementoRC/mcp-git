@@ -20,19 +20,19 @@ GIT_NETWORK_METHODS = {"fetch", "pull", "push", "clone", "submodule", "ls_remote
 # through the git.cmd.safer_popen hook (git/_git_env.py), which replaces env.
 GITPYTHON_ALLOWLIST: dict[tuple[str, str], str] = {
     ("git/_remote_ops.py", "Repo.clone_from"): "no repo yet; env= only adds grant",
+    ("git/_remote_url.py", "Git()"): "ls-remote --get-url expands a URL, no repo yet",
 }
 # Network-capable GitPython calls: each must authenticate through the
 # transport-auth gate (strict refusal, identity token) before running.
 GIT_NETWORK_ALLOWLIST: dict[tuple[str, str], str] = {
     ("git/_push_auth.py", "git.push"): "run_push: resolve_push_auth + socket helper",
     ("git/_push_ops.py", "git.push"): "_push_regular: ensure_push_transport first",
-    ("git/_remote_url.py", "git.ls_remote"): "--get-url expands a URL locally",
     ("git/_remote_ops.py", "git.pull"): "remote_transport_auth",
     ("git/_remote_ops.py", "git.fetch"): "remote_transport_auth",
     (
         "git/_submodule_ops.py",
         "git.submodule",
-    ): "status is local; add/update/sync gated",
+    ): "status and sync are local; add/update gated",
 }
 
 # (relative path, callee) -> reason. Must stay exactly in sync with the code.

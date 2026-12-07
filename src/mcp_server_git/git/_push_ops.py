@@ -13,10 +13,9 @@ from ._push_auth import (
     PushAuth,
     configured_push_url,
     is_github_https,
-    resolve_push_auth,
     run_push,
 )
-from ._transport_auth import ensure_push_transport
+from ._transport_auth import push_transport_auth
 from .error_text import clean_git_error_text
 
 logger = logging.getLogger(__name__)
@@ -428,8 +427,7 @@ def git_push(
                 return fail("❌ No active branch found and no branch specified")
 
         url = configured_push_url(repo, remote)
-        ensure_push_transport(repo, remote)
-        auth = resolve_push_auth(repo, url)
+        auth = push_transport_auth(repo, remote, url)
         if refspec is not None:
             return _push_refspec(
                 repo,

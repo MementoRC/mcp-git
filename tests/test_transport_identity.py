@@ -225,12 +225,17 @@ async def test_helper_serves_app_installation_token_when_identity_is_an_app(
     assert github.mints == 1
 
 
-async def test_git_push_succeeds_through_helper_path_when_identity_is_an_app(
+async def test_git_push_reports_app_identity_when_push_url_is_rewritten_locally(
     tmp_path,
     monkeypatch,
     rsa_key,  # noqa: F811
     github,  # noqa: F811
 ):
+    """Grant plumbing only: a local ``insteadOf`` target never asks for credentials.
+
+    The helper serving an App token is proven by the ``git credential fill`` test
+    above; this one proves a push carrying an App grant still completes.
+    """
     cfg = tmp_path / "identities.toml"
     cfg.write_text(
         f'[identities.app-bot]\napp_id = 4242\nprivate_key_file = "{rsa_key[0]}"\n'

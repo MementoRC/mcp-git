@@ -8,8 +8,8 @@ from ..utils.tool_failure import fail
 from ._push_ops import git_push
 from ._transport_auth import (
     remote_transport_auth,
+    supplied_url_auth,
     transport_env,
-    url_transport_auth,
 )
 from .error_text import clean_git_error_text
 
@@ -168,7 +168,7 @@ def git_clone(
             *(["--recurse-submodules"] if recurse_submodules else []),
         ]
 
-        with transport_env(url_transport_auth(repo_url)) as extra:
+        with transport_env(supplied_url_auth(None, repo_url)) as extra:
             Repo.clone_from(repo_url, target_path, multi_options=multi_options, **extra)
 
         return f"✅ Cloned {repo_url} to {target_path}"

@@ -24,7 +24,7 @@ REFRESH_MARGIN = timedelta(minutes=5)
 # part of the key; the lock key is the target, which has the same granularity.
 _tokens: dict[tuple[str, int, int, str], Credential] = {}
 _installations: dict[tuple[str, int, str], int] = {}
-_locks: dict[tuple[str, int, str], asyncio.Lock] = {}
+_locks: dict[tuple[str, int, str, int], asyncio.Lock] = {}
 
 
 def _now() -> datetime:
@@ -118,6 +118,10 @@ async def app_credential(identity: RepoIdentity, target: str | None) -> Credenti
     if app is None:
         raise IdentityRefused(IDENTITY_UNAVAILABLE, target, identity.name, "not an App")
     scope = str(app.installation_id) if app.installation_id else (target or "")
-    lock = _locks.setdefault((identity.name, app.app_id, scope.lower()), asyncio.Lock())
+    # asyncio.Lock binds to the loop that contends on it, and the credential
+    # server resolves on its own loop: one lock per (key, running loop).
+    loop_id = id(asyncio.get_running_loop())
+    key = (identity.name, app.app_id, scope.lower(), loop_id)
+    lock = _locks.setdefault(key, asyncio.Lock())
     async with lock:
         return await _credential(app, target, ctx)

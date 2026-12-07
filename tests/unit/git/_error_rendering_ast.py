@@ -46,9 +46,19 @@ _PREDICATE_HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
         "deleted file), not an error -- returns present=False",
     ),
     ("_remote_url.py", "_probe"): (
-        "return None",
+        "return []",
         "one attempt at resolving a remote's effective URL; failure means "
         "'try the next resolver', not a failed op",
+    ),
+    ("_submodule_urls.py", "_local_override"): (
+        "return None",
+        "`git config --get` exits 1 when the submodule is not initialized; "
+        "that means 'no local override', not a failed op",
+    ),
+    ("_submodule_urls.py", "default_remote_url"): (
+        "pass",
+        "`git config --get` exits 1 when the branch tracks nothing; that means "
+        "'use origin', not a failed op",
     ),
     ("_submodule_urls.py", "_entries"): (
         "return []",
