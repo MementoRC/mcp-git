@@ -3,7 +3,8 @@
 Cache key ``(identity, app_id, installation_id, repo)``; refresh with under 5
 minutes left. A repo target gets a token restricted to that repository.
 Concurrent resolves for one target share one mint (an ``asyncio.Lock`` per
-target). TODO(PR 2): ``actor_guard`` verifies App identities via ``GET /app``.
+target). App tokens are never owners, so ``actor_guard`` skips them; a 401 on
+one evicts it (:func:`evict_token`) so the next call re-mints.
 """
 
 import asyncio
@@ -15,7 +16,7 @@ from .config import AppSpec, RepoIdentity
 from .credential import Credential
 from .refusal import IDENTITY_UNAVAILABLE, NO_AGENT_IDENTITY, IdentityRefused
 
-__all__ = ["app_credential", "reset_app_caches"]
+__all__ = ["app_credential", "evict_token", "reset_app_caches"]
 
 REFRESH_MARGIN = timedelta(minutes=5)
 
@@ -35,6 +36,15 @@ def reset_app_caches() -> None:
     _tokens.clear()
     _installations.clear()
     _locks.clear()
+
+
+def evict_token(fingerprint: str) -> bool:
+    """Drop cached App tokens with *fingerprint* (after a 401). True if any."""
+    # Snapshot first: another event loop may insert while we iterate.
+    stale = [k for k, cred in list(_tokens.items()) if cred.fingerprint == fingerprint]
+    for key in stale:
+        _tokens.pop(key, None)
+    return bool(stale)
 
 
 def _fresh(cred: Credential | None) -> Credential | None:

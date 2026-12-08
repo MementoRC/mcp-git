@@ -7,6 +7,7 @@ when ``[policy] strict`` is off, and is never consulted in strict mode.
 
 import os
 
+from .actor_guard import verify
 from .app_tokens import app_credential
 from .config import (
     IdentityError,
@@ -70,9 +71,16 @@ async def resolve(target: str | None) -> Credential:
 
     Raises:
         IdentityRefused: no identity applies in strict mode
-            (``NO_AGENT_IDENTITY``), or the chosen identity is unusable
-            (``IDENTITY_UNAVAILABLE``).
+            (``NO_AGENT_IDENTITY``), the chosen identity is unusable
+            (``IDENTITY_UNAVAILABLE``), or it acts as an owner login
+            (``OWNER_CREDENTIAL_REJECTED``, strict mode).
     """
+    credential = await _select(target)
+    await verify(credential, target)
+    return credential
+
+
+async def _select(target: str | None) -> Credential:
     identity = identity_for_target(target)
     if identity is not None and identity.app is not None:
         return await app_credential(identity, target)

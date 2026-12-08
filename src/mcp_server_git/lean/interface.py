@@ -22,6 +22,7 @@ from fastmcp import FastMCP
 
 from mcp_server_git.config import config_manager
 from mcp_server_git.identity import IdentityError, IdentityRefused, identity_scope
+from mcp_server_git.identity.owner_ops import refuse_if_owner_only_tool
 from mcp_server_git.identity.refusal import unavailable
 from mcp_server_git.utils.credential_helpers import credential_helper_health
 from mcp_server_git.utils.redact import redact
@@ -82,6 +83,7 @@ class ToolDefinition:
         examples: list[dict[str, Any]] | None = None,
         relative_path_params: set[str] | None = None,
         keywords: tuple[str, ...] = (),
+        requires_owner: bool = False,
     ):
         """Initialize a ToolDefinition.
 
@@ -100,7 +102,11 @@ class ToolDefinition:
                 "path" parameter on git_submodule_add per gitmodules(5);
                 issue #168). Defaults to None (no exemptions).
             keywords: Extra discover_tools search terms (#355).
+            requires_owner: The GitHub operation needs owner/admin rights.
+                The dispatch refuses it with ``OWNER_OPERATION_REFUSED``
+                before any request (#362).
         """
+        self.requires_owner = requires_owner
         self.keywords = tuple(keywords)
         self.name = name
         self.implementation = implementation
@@ -377,6 +383,7 @@ class GitLeanInterface:
             # Execute tool
             try:
                 with identity_scope(parameters):
+                    refuse_if_owner_only_tool(tool_name, tool_def.requires_owner)
                     if inspect.iscoroutinefunction(tool_def.implementation):
                         result = await tool_def.implementation(**parameters)
                     else:
