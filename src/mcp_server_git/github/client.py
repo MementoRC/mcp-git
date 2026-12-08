@@ -10,12 +10,16 @@ from typing import Any
 import aiohttp
 
 from ..identity import current_identity, current_target
+from ..identity.app_api import api_base_url
+from ..identity.app_tokens import evict_token
 from ..identity.broker import (
     LEGACY_IDENTITY,
     identity_for_target,
     resolve,
     strict_refusal,
 )
+from ..identity.credential import fingerprint_of
+from ..identity.owner_ops import check_graphql, check_rest
 from ..identity.policy import is_strict
 from ..identity.refusal import IDENTITY_UNAVAILABLE, IdentityRefused
 from .graphql_errors import summarize_graphql_errors
@@ -80,60 +84,54 @@ class GitHubClient:
 
         ``api_version`` sets X-GitHub-Api-Version for this request only.
         """
-        url = f"{self.base_url}/{endpoint.lstrip('/')}"
-        headers = {
-            "Authorization": f"Bearer {self.token}",
-            "Accept": accept,
-            "User-Agent": "MCP-Git-Server/1.1.0",
-        }
+        headers = {"Accept": accept}
         if api_version:
             headers["X-GitHub-Api-Version"] = api_version
+        return await self._request("GET", endpoint, headers, **kwargs)
 
-        return await self.session.get(url, headers=headers, **kwargs)
+    async def _request(
+        self, method: str, endpoint: str, headers: dict[str, str], **kwargs
+    ) -> aiohttp.ClientResponse:
+        """Send one request: owner-only backstop first, App-token 401 eviction after."""
+        check_rest(method, endpoint)
+        url = f"{self.base_url}/{endpoint.lstrip('/')}"
+        full = {
+            "Authorization": f"Bearer {self.token}",
+            "User-Agent": "MCP-Git-Server/1.1.0",
+            **headers,
+        }
+        send = getattr(self.session, method.lower())
+        response = await send(url, headers=full, **kwargs)
+        self._note_status(response.status)
+        return response
+
+    def _note_status(self, status: int) -> None:
+        """A 401 means the token is dead: drop it from the App token cache."""
+        if status == 401 and evict_token(fingerprint_of(self.token)):
+            logger.warning("GitHub rejected an App token (401); evicted for re-mint")
+
+    async def _rest(
+        self, method: str, endpoint: str, **kwargs
+    ) -> aiohttp.ClientResponse:
+        return await self._request(
+            method, endpoint, {"Accept": "application/vnd.github.v3+json"}, **kwargs
+        )
 
     async def post(self, endpoint: str, **kwargs) -> aiohttp.ClientResponse:
         """Make POST request to GitHub API"""
-        url = f"{self.base_url}/{endpoint.lstrip('/')}"
-        headers = {
-            "Authorization": f"Bearer {self.token}",
-            "Accept": "application/vnd.github.v3+json",
-            "User-Agent": "MCP-Git-Server/1.1.0",
-        }
-
-        return await self.session.post(url, headers=headers, **kwargs)
+        return await self._rest("POST", endpoint, **kwargs)
 
     async def patch(self, endpoint: str, **kwargs) -> aiohttp.ClientResponse:
         """Make PATCH request to GitHub API"""
-        url = f"{self.base_url}/{endpoint.lstrip('/')}"
-        headers = {
-            "Authorization": f"Bearer {self.token}",
-            "Accept": "application/vnd.github.v3+json",
-            "User-Agent": "MCP-Git-Server/1.1.0",
-        }
-
-        return await self.session.patch(url, headers=headers, **kwargs)
+        return await self._rest("PATCH", endpoint, **kwargs)
 
     async def put(self, endpoint: str, **kwargs) -> aiohttp.ClientResponse:
         """Make PUT request to GitHub API"""
-        url = f"{self.base_url}/{endpoint.lstrip('/')}"
-        headers = {
-            "Authorization": f"Bearer {self.token}",
-            "Accept": "application/vnd.github.v3+json",
-            "User-Agent": "MCP-Git-Server/1.1.0",
-        }
-
-        return await self.session.put(url, headers=headers, **kwargs)
+        return await self._rest("PUT", endpoint, **kwargs)
 
     async def delete(self, endpoint: str, **kwargs) -> aiohttp.ClientResponse:
         """Make DELETE request to GitHub API"""
-        url = f"{self.base_url}/{endpoint.lstrip('/')}"
-        headers = {
-            "Authorization": f"Bearer {self.token}",
-            "Accept": "application/vnd.github.v3+json",
-            "User-Agent": "MCP-Git-Server/1.1.0",
-        }
-
-        return await self.session.delete(url, headers=headers, **kwargs)
+        return await self._rest("DELETE", endpoint, **kwargs)
 
     async def graphql(
         self, query: str, variables: dict[str, Any] | None = None
@@ -148,17 +146,12 @@ class GitHubClient:
 
         Returns the ``data`` object of a successful response.
         """
-        url = f"{self.base_url}/graphql"
-        headers = {
-            "Authorization": f"Bearer {self.token}",
-            "Accept": "application/vnd.github.v3+json",
-            "User-Agent": "MCP-Git-Server/1.1.0",
-        }
+        check_graphql(query)
         payload: dict[str, Any] = {"query": query}
         if variables is not None:
             payload["variables"] = variables
 
-        response = await self.session.post(url, headers=headers, json=payload)
+        response = await self._rest("POST", "graphql", json=payload)
         if response.status != 200:
             error_text = await response.text()
             raise GraphQLError([{"message": f"HTTP {response.status}: {error_text}"}])
@@ -177,7 +170,9 @@ def _client_for(token: str) -> GitHubClient | None:
         logger.warning("⚠️ GitHub token appears to be invalid format")
         return None
     # Create aiohttp session (caller is responsible for closing)
-    return GitHubClient(token=token, session=aiohttp.ClientSession())
+    return GitHubClient(
+        token=token, session=aiohttp.ClientSession(), base_url=api_base_url()
+    )
 
 
 def get_github_client() -> GitHubClient | None:

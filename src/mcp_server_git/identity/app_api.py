@@ -15,11 +15,16 @@ from ..utils.redact import redact
 from .credential import Credential
 from .refusal import IDENTITY_UNAVAILABLE, NO_AGENT_IDENTITY, IdentityRefused
 
-__all__ = ["Ctx", "lookup_installation", "mint_token"]
+__all__ = ["Ctx", "api_base_url", "lookup_installation", "mint_token"]
 
 API_URL_ENV = "MCP_GIT_GITHUB_API_URL"
 DEFAULT_API_URL = "https://api.github.com"
 _TIMEOUT_S = 15
+
+
+def api_base_url() -> str:
+    """GitHub API root (``MCP_GIT_GITHUB_API_URL`` overrides it, for tests and GHE)."""
+    return os.environ.get(API_URL_ENV, DEFAULT_API_URL).rstrip("/")
 
 
 class Ctx(NamedTuple):
@@ -59,7 +64,7 @@ async def _call(
     ctx: Ctx,
     body: dict[str, Any] | None = None,
 ) -> tuple[int, Any]:
-    url = os.environ.get(API_URL_ENV, DEFAULT_API_URL).rstrip("/") + path
+    url = api_base_url() + path
     headers = {
         "Authorization": f"Bearer {app_jwt}",
         "Accept": "application/vnd.github+json",

@@ -172,6 +172,7 @@ def test_execute_registered_tool_returns_error_result_when_identity_map_invalid(
         implementation = staticmethod(lambda **_kw: "ok")
         schema = {"type": "object"}
         relative_path_params: frozenset = frozenset()
+        requires_owner = False
 
     class _Iface:
         _schema_cache: dict = {}
@@ -325,6 +326,7 @@ def test_validate_and_run_sets_identity_when_repo_params_mapped(identity_file):
         implementation = staticmethod(impl)
         schema = {"type": "object"}
         relative_path_params: frozenset = frozenset()
+        requires_owner = False
 
     class _Iface:
         _schema_cache: dict = {}

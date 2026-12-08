@@ -24,6 +24,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from mcp_server_git.identity.actor_guard import reset_actor_guard
 from mcp_server_git.identity.policy import reset_policy
 
 
@@ -31,8 +32,10 @@ from mcp_server_git.identity.policy import reset_policy
 def _reset_identity_policy() -> Generator[None, None, None]:
     """``[policy] strict`` is pinned per process; unpin it between tests (#362)."""
     reset_policy()
+    reset_actor_guard()
     yield
     reset_policy()
+    reset_actor_guard()
 
 
 # Spelled by concatenation so the repo-wide grep for the forbidden name stays
