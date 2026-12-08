@@ -40,9 +40,10 @@ def reset_app_caches() -> None:
 
 def evict_token(fingerprint: str) -> bool:
     """Drop cached App tokens with *fingerprint* (after a 401). True if any."""
-    stale = [k for k, cred in _tokens.items() if cred.fingerprint == fingerprint]
+    # Snapshot first: another event loop may insert while we iterate.
+    stale = [k for k, cred in list(_tokens.items()) if cred.fingerprint == fingerprint]
     for key in stale:
-        del _tokens[key]
+        _tokens.pop(key, None)
     return bool(stale)
 
 

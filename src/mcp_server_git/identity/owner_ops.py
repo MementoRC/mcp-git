@@ -43,6 +43,13 @@ OWNER_ONLY_REST: tuple[tuple[frozenset[str], re.Pattern[str]], ...] = tuple(
         (frozenset({"PATCH", "DELETE"}), _REPO),
         (_WRITE, rf"{_REPO}/transfer"),
         (_WRITE, rf"{_REPO}/actions/permissions{_SUB}"),
+        (_WRITE, rf"orgs/{_S}/actions/permissions{_SUB}"),
+        (
+            _WRITE,
+            rf"orgs/{_S}/(?:actions|dependabot|codespaces)/(?:secrets|variables){_SUB}",
+        ),
+        (_WRITE, rf"orgs/{_S}/actions/runner-groups{_SUB}"),
+        (_WRITE, rf"orgs/{_S}/hooks{_SUB}"),
         (
             _WRITE,
             rf"{_REPO}/(?:actions|dependabot|codespaces)/(?:secrets|variables){_SUB}",
@@ -74,11 +81,16 @@ OWNER_ONLY_GRAPHQL: frozenset[str] = frozenset(
         "transferRepository",
         "archiveRepository",
         "unarchiveRepository",
+        "createRepositoryWebhook",
         "updateRepositoryWebhook",
+        "deleteRepositoryWebhook",
+        "createEnvironment",
+        "updateEnvironment",
         "deleteEnvironment",
     }
 )
 _GRAPHQL_FIELD = re.compile(r"\b(" + "|".join(sorted(OWNER_ONLY_GRAPHQL)) + r")\b\s*\(")
+_GRAPHQL_COMMENT = re.compile(r"#[^\n\r]*")
 
 
 def _path_of(endpoint: str) -> str:
@@ -122,7 +134,8 @@ def check_graphql(query: str) -> None:
     Raises:
         IdentityRefused: ``OWNER_OPERATION_REFUSED``.
     """
-    found = _GRAPHQL_FIELD.search(query)
+    # Comments may sit between a field name and its arguments; drop them first.
+    found = _GRAPHQL_FIELD.search(_GRAPHQL_COMMENT.sub(" ", query))
     if found and "mutation" in query:
         field = found.group(1)
         raise _refusal(f"GraphQL mutation {field}", "gh api graphql -f query=...")

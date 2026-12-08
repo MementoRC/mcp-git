@@ -15,6 +15,7 @@ strict is off.
 * Without ``owner_logins`` there is nothing to compare, and no request is made.
 """
 
+import asyncio
 import logging
 
 import aiohttp
@@ -35,11 +36,13 @@ __all__ = ["reset_actor_guard", "verify"]
 _TIMEOUT_S = 15
 _logins: dict[str, str] = {}  # fingerprint -> lower-cased login
 _warned: set[str] = set()
+_flights: dict[str, asyncio.Lock] = {}
 
 
 def reset_actor_guard() -> None:
     """Forget cached logins and warnings (tests, or an explicit reload)."""
     _logins.clear()
+    _flights.clear()
     _warned.clear()
 
 
@@ -73,15 +76,20 @@ async def _login_of(cred: Credential, target: str | None) -> str | None:
     cached = _logins.get(cred.fingerprint)
     if cached is not None:
         return cached
-    try:
-        login = await _fetch_login(cred, target)
-    except IdentityRefused as refusal:
-        if current_policy().strict:
-            raise
-        logger.warning("actor_guard: %s", refusal)
-        return None
-    _logins[cred.fingerprint] = login
-    return login
+    # Single flight per fingerprint: concurrent first uses share one GET /user.
+    async with _flights.setdefault(cred.fingerprint, asyncio.Lock()):
+        cached = _logins.get(cred.fingerprint)
+        if cached is not None:
+            return cached
+        try:
+            login = await _fetch_login(cred, target)
+        except IdentityRefused as refusal:
+            if current_policy().strict:
+                raise
+            logger.warning("actor_guard: %s", refusal)
+            return None
+        _logins[cred.fingerprint] = login
+        return login
 
 
 async def verify(cred: Credential, target: str | None) -> None:
@@ -95,6 +103,7 @@ async def verify(cred: Credential, target: str | None) -> None:
     if not policy.owner_logins or cred.expires_at is not None:
         return
     login = await _login_of(cred, target)
+    policy = current_policy()  # re-read: identities.toml may reload during the await
     if login is None or login not in policy.owner_logins:
         return
     refusal = IdentityRefused(

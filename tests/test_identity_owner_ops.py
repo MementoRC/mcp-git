@@ -47,6 +47,11 @@ OWNER_ONLY_CALLS = [
     ("PUT", f"/{REPO}/vulnerability-alerts"),
     ("DELETE", f"/{REPO}/automated-security-fixes"),
     ("PATCH", f"/{REPO}/code-scanning/default-setup"),
+    ("PUT", "/orgs/acme/actions/permissions"),
+    ("PUT", "/orgs/acme/actions/permissions/repositories/1"),
+    ("PUT", "/orgs/acme/actions/secrets/TOKEN"),
+    ("POST", "/orgs/acme/actions/runner-groups"),
+    ("POST", "/orgs/acme/hooks"),
 ]
 ALLOWED_CALLS = [
     ("GET", f"/{REPO}/branches/main/protection"),
@@ -67,13 +72,23 @@ OWNER_ONLY_MUTATION_ALIASED = (
 )
 
 
+COMMENTED_MUTATION = (
+    "mutation { deleteRepository # note\n"
+    '  (input: {repositoryId: "x"}) { clientMutationId } }'
+)
+ENVIRONMENT_MUTATIONS = [
+    f"mutation {{ {name}(input: {{}}) {{ clientMutationId }} }}"
+    for name in ("createEnvironment", "updateEnvironment", "createRepositoryWebhook")
+]
+
+
 @pytest.fixture
 def valid_pat_env(monkeypatch) -> None:
     monkeypatch.setenv("GITHUB_TOKEN", VALID_PAT)
 
 
 def test_table_has_entries_when_enumerated():
-    assert len(OWNER_ONLY_REST) == 14
+    assert len(OWNER_ONLY_REST) == 18
 
 
 @pytest.mark.parametrize(("method", "path"), OWNER_ONLY_CALLS)
@@ -95,7 +110,15 @@ def test_check_rest_ignores_query_string_when_matching():
         check_rest("PUT", f"/{REPO}/rulesets/7?x=1")
 
 
-@pytest.mark.parametrize("query", [OWNER_ONLY_MUTATION, OWNER_ONLY_MUTATION_ALIASED])
+@pytest.mark.parametrize(
+    "query",
+    [
+        OWNER_ONLY_MUTATION,
+        OWNER_ONLY_MUTATION_ALIASED,
+        COMMENTED_MUTATION,
+        *ENVIRONMENT_MUTATIONS,
+    ],
+)
 def test_check_graphql_raises_owner_refusal_when_mutation_is_owner_only(query):
     with pytest.raises(IdentityRefused) as excinfo:
         check_graphql(query)

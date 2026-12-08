@@ -3,6 +3,7 @@
 Real TOML and env files in ``tmp_path``; a local aiohttp server plays GitHub.
 """
 
+import asyncio
 import logging
 import os
 from pathlib import Path
@@ -84,6 +85,22 @@ async def test_resolve_verifies_once_when_same_fingerprint_is_resolved_twice(
         second = await resolve(TARGET)
     assert first.fingerprint == second.fingerprint == fingerprint_of(VALID_PAT)
     assert fake.count("/user") == 1
+
+
+async def test_resolve_sends_one_user_call_when_first_uses_are_concurrent(
+    tmp_path, monkeypatch
+):
+    _write_config(tmp_path, monkeypatch, VALID_PAT, strict=True)
+    async with serve_fake_api(monkeypatch) as fake:
+        fake.logins[VALID_PAT] = "agent-bot"
+        creds = await asyncio.gather(*(resolve(TARGET) for _ in range(5)))
+    assert {c.fingerprint for c in creds} == {fingerprint_of(VALID_PAT)}
+    assert fake.count("/user") == 1
+
+
+def test_evict_token_returns_false_when_no_token_has_fingerprint():
+    app_tokens.reset_app_caches()
+    assert app_tokens.evict_token("nope") is False
 
 
 async def test_resolve_reverifies_when_token_is_swapped_under_same_identity(
