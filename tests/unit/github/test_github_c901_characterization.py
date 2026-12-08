@@ -255,7 +255,7 @@ async def test_create_repo_returns_error_string_when_status_not_201(
     [
         (ValueError("no token"), "Error: no token"),
         (ConnectionError("down"), "Error: Network connection failed: down"),
-        (RuntimeError("boom"), "Error: Failed to create repository: boom"),
+        (RuntimeError("boom"), "❌ Error creating repository: boom"),
     ],
 )
 @pytest.mark.asyncio

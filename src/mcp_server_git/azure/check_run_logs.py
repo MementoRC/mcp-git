@@ -10,6 +10,7 @@ import logging
 from urllib.parse import parse_qs, urlparse
 
 from ..github._failures import http_failure
+from ..github._tool import github_tool
 from ..github.client import github_client_context
 from ..utils.tool_failure import fail
 from .api import azure_client_context
@@ -179,6 +180,7 @@ def _build_check_run_header(
     return output
 
 
+@github_tool("getting logs for check run")
 async def azure_get_logs_for_check_run(
     repo_owner: str,
     repo_name: str,
@@ -309,8 +311,3 @@ async def azure_get_logs_for_check_run(
     except ValueError as auth_error:
         logger.error(f"Authentication error getting check run logs: {auth_error}")
         return fail(f"❌ {str(auth_error)}")
-    except Exception as e:
-        logger.error(
-            f"Error getting logs for check run #{check_run_id}: {e}", exc_info=True
-        )
-        return fail(f"❌ Error getting logs for check run: {str(e)}")

@@ -6,6 +6,7 @@ import logging
 from typing import Any
 
 from mcp_server_git.github._failures import http_failure
+from mcp_server_git.github._tool import github_tool
 from mcp_server_git.github.client import github_client_context
 from mcp_server_git.utils.tool_failure import fail
 
@@ -37,6 +38,7 @@ def _build_params(**kwargs: Any) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
+@github_tool("listing rulesets")
 async def github_list_rulesets(
     repo_owner: str,
     repo_name: str,
@@ -71,11 +73,9 @@ async def github_list_rulesets(
     except ConnectionError as conn_error:
         logger.error("Connection error listing rulesets: %s", conn_error)
         return fail(f"❌ Network connection failed: {conn_error}")
-    except Exception as exc:
-        logger.error("Unexpected error listing rulesets: %s", exc, exc_info=True)
-        return fail(f"❌ Error listing rulesets: {exc}")
 
 
+@github_tool("getting ruleset")
 async def github_get_ruleset(
     repo_owner: str,
     repo_name: str,
@@ -105,11 +105,9 @@ async def github_get_ruleset(
     except ConnectionError as conn_error:
         logger.error("Connection error getting ruleset: %s", conn_error)
         return fail(f"❌ Network connection failed: {conn_error}")
-    except Exception as exc:
-        logger.error("Unexpected error getting ruleset: %s", exc, exc_info=True)
-        return fail(f"❌ Error getting ruleset: {exc}")
 
 
+@github_tool("getting branch rules")
 async def github_get_branch_rules(
     repo_owner: str,
     repo_name: str,
@@ -139,9 +137,6 @@ async def github_get_branch_rules(
     except ConnectionError as conn_error:
         logger.error("Connection error getting branch rules: %s", conn_error)
         return fail(f"❌ Network connection failed: {conn_error}")
-    except Exception as exc:
-        logger.error("Unexpected error getting branch rules: %s", exc, exc_info=True)
-        return fail(f"❌ Error getting branch rules: {exc}")
 
 
 # ---------------------------------------------------------------------------
@@ -149,6 +144,7 @@ async def github_get_branch_rules(
 # ---------------------------------------------------------------------------
 
 
+@github_tool("listing code scanning alerts")
 async def github_list_code_scanning_alerts(
     repo_owner: str,
     repo_name: str,
@@ -207,13 +203,9 @@ async def github_list_code_scanning_alerts(
     except ConnectionError as conn_error:
         logger.error("Connection error listing code scanning alerts: %s", conn_error)
         return fail(f"❌ Network connection failed: {conn_error}")
-    except Exception as exc:
-        logger.error(
-            "Unexpected error listing code scanning alerts: %s", exc, exc_info=True
-        )
-        return fail(f"❌ Error listing code scanning alerts: {exc}")
 
 
+@github_tool("listing code scanning analyses")
 async def github_list_code_scanning_analyses(
     repo_owner: str,
     repo_name: str,
@@ -261,13 +253,9 @@ async def github_list_code_scanning_analyses(
     except ConnectionError as conn_error:
         logger.error("Connection error listing code scanning analyses: %s", conn_error)
         return fail(f"❌ Network connection failed: {conn_error}")
-    except Exception as exc:
-        logger.error(
-            "Unexpected error listing code scanning analyses: %s", exc, exc_info=True
-        )
-        return fail(f"❌ Error listing code scanning analyses: {exc}")
 
 
+@github_tool("getting code scanning default setup")
 async def github_get_code_scanning_default_setup(
     repo_owner: str,
     repo_name: str,
@@ -301,13 +289,6 @@ async def github_get_code_scanning_default_setup(
             "Connection error getting code scanning default setup: %s", conn_error
         )
         return fail(f"❌ Network connection failed: {conn_error}")
-    except Exception as exc:
-        logger.error(
-            "Unexpected error getting code scanning default setup: %s",
-            exc,
-            exc_info=True,
-        )
-        return fail(f"❌ Error getting code scanning default setup: {exc}")
 
 
 # ---------------------------------------------------------------------------
@@ -315,6 +296,7 @@ async def github_get_code_scanning_default_setup(
 # ---------------------------------------------------------------------------
 
 
+@github_tool("listing secret scanning alerts")
 async def github_list_secret_scanning_alerts(
     repo_owner: str,
     repo_name: str,
@@ -360,8 +342,3 @@ async def github_list_secret_scanning_alerts(
     except ConnectionError as conn_error:
         logger.error("Connection error listing secret scanning alerts: %s", conn_error)
         return fail(f"❌ Network connection failed: {conn_error}")
-    except Exception as exc:
-        logger.error(
-            "Unexpected error listing secret scanning alerts: %s", exc, exc_info=True
-        )
-        return fail(f"❌ Error listing secret scanning alerts: {exc}")

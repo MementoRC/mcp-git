@@ -6,6 +6,7 @@ import logging
 from typing import Any
 
 from mcp_server_git.github._payload import provided_fields
+from mcp_server_git.github._tool import github_tool
 from mcp_server_git.github.check_markers import bool_marker as _flag
 from mcp_server_git.github.client import github_client_context
 from mcp_server_git.utils.tool_failure import fail
@@ -15,6 +16,7 @@ from .permissions import *  # noqa: F401,F403
 logger = logging.getLogger(__name__)
 
 
+@github_tool("getting repository settings")
 async def github_get_repo_settings(
     repo_owner: str,
     repo_name: str,
@@ -96,11 +98,9 @@ async def github_get_repo_settings(
     except ConnectionError as conn_error:
         logger.error(f"Connection error getting repo settings: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error getting repo settings: {e}", exc_info=True)
-        return fail(f"❌ Error getting repository settings: {str(e)}")
 
 
+@github_tool("updating repository settings")
 async def github_update_repo_settings(
     repo_owner: str,
     repo_name: str,
@@ -181,9 +181,6 @@ async def github_update_repo_settings(
     except ConnectionError as conn_error:
         logger.error(f"Connection error updating repo settings: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error updating repo settings: {e}", exc_info=True)
-        return fail(f"❌ Error updating repository settings: {str(e)}")
 
 
 def _format_created_repo(result: dict[str, Any], auto_init: bool) -> str:
@@ -225,6 +222,7 @@ async def _create_repo_error(response: Any, org: str | None, target: str) -> str
     return f"Error: Failed to create repository: {response.status} - {error_text}"
 
 
+@github_tool("creating repository")
 async def github_create_repo(
     name: str,
     org: str | None = None,
@@ -293,6 +291,3 @@ async def github_create_repo(
     except ConnectionError as conn_error:
         logger.error(f"Connection error creating repo: {conn_error}")
         return f"Error: Network connection failed: {str(conn_error)}"
-    except Exception as e:
-        logger.error(f"Unexpected error creating repo: {e}", exc_info=True)
-        return f"Error: Failed to create repository: {str(e)}"

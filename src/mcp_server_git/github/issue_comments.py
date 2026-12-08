@@ -12,6 +12,7 @@ from typing import Any
 from mcp_server_git.utils.tool_failure import ToolFailure, fail
 
 from ._failures import http_failure
+from ._tool import github_tool
 from .workflow_actions import run_guarded
 
 __all__ = ["github_add_issue_comment", "github_list_issue_comments"]
@@ -47,6 +48,7 @@ async def _add_op(
     )
 
 
+@github_tool("adding issue comment")
 async def github_add_issue_comment(
     repo_owner: str, repo_name: str, issue_number: int, body: str
 ) -> str:
@@ -92,6 +94,7 @@ async def _list_op(
     return "\n\n".join([header, *(_format_comment(c) for c in comments)])
 
 
+@github_tool("listing issue comments")
 async def github_list_issue_comments(
     repo_owner: str,
     repo_name: str,

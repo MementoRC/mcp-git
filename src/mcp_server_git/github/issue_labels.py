@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 from mcp_server_git.utils.tool_failure import fail
 
+from ._tool import github_tool
 from .workflow_actions import run_guarded, status_failure
 
 __all__ = ["github_add_issue_labels", "github_remove_issue_label"]
@@ -51,6 +52,7 @@ async def _remove_op(
     )
 
 
+@github_tool("adding issue labels")
 async def github_add_issue_labels(
     repo_owner: str, repo_name: str, issue_number: int, labels: list[str]
 ) -> str:
@@ -62,6 +64,7 @@ async def github_add_issue_labels(
     )
 
 
+@github_tool("removing issue label")
 async def github_remove_issue_label(
     repo_owner: str, repo_name: str, issue_number: int, label: str
 ) -> str:

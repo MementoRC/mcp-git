@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 from mcp_server_git.utils.tool_failure import ToolFailure, fail
 
+from ._tool import github_tool
 from .workflow_actions import run_guarded, status_failure
 
 __all__ = [
@@ -99,6 +100,7 @@ async def _update_op(
     return f"✅ Updated label: {_label_line(label)}"
 
 
+@github_tool("listing labels")
 async def github_list_labels(
     repo_owner: str, repo_name: str, per_page: int = 100, page: int = 1
 ) -> str:
@@ -110,6 +112,7 @@ async def github_list_labels(
     )
 
 
+@github_tool("creating label")
 async def github_create_label(
     repo_owner: str,
     repo_name: str,
@@ -128,6 +131,7 @@ async def github_create_label(
     )
 
 
+@github_tool("updating label")
 async def github_update_label(
     repo_owner: str,
     repo_name: str,

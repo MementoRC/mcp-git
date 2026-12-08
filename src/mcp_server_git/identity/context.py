@@ -1,4 +1,4 @@
-"""Task-local active identity, read by ``get_github_client`` (issue #340)."""
+"""Task-local active identity and call target (issues #340, #362)."""
 
 import contextvars
 import logging

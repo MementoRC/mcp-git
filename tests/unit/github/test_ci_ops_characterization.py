@@ -691,7 +691,7 @@ class TestAwaitErrors:
     async def test_await_returns_generic_message_when_unexpected_error(self):
         with patch(CI_CTX, return_value=ctx(exc=RuntimeError("kaboom"))):
             result = await github_await_workflow_completion("o", "r", run_id=5)
-        assert result == "Error awaiting workflow completion: kaboom"
+        assert result == "❌ Error awaiting workflow completion: kaboom"
 
 
 # --------------------------------------------------------------------------

@@ -6,7 +6,9 @@ import logging
 from typing import Any
 
 from mcp_server_git.github._failures import http_failure
+from mcp_server_git.github._tool import github_tool
 from mcp_server_git.github.client import github_client_context
+from mcp_server_git.identity.refusal import IdentityRefused
 from mcp_server_git.utils.tool_failure import ToolFailure, fail
 
 logger = logging.getLogger(__name__)
@@ -62,6 +64,7 @@ async def _fork_pr_forbidden_or_missing(
     return None
 
 
+@github_tool("getting fork PR approval policy")
 async def github_get_fork_pr_approval(
     repo_owner: str,
     repo_name: str,
@@ -99,9 +102,6 @@ async def github_get_fork_pr_approval(
     except ConnectionError as conn_error:
         logger.error(f"Connection error getting fork PR approval: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error getting fork PR approval: {e}", exc_info=True)
-        return fail(f"❌ Error getting fork PR approval policy: {str(e)}")
 
 
 async def _confirm_fork_pr_policy(
@@ -133,6 +133,8 @@ async def _confirm_fork_pr_policy(
                 f"{confirm.status} for {repo}"
             )
         data = await confirm.json()
+    except IdentityRefused:
+        raise
     except Exception as e:
         logger.error(f"Error confirming fork PR approval: {e}", exc_info=True)
         return fail(f"❌ {unconfirmed}: confirm GET failed for {repo}: {e}")
@@ -155,6 +157,8 @@ async def _put_policy(
             _endpoint(repo_owner, repo_name),
             json={"approval_policy": approval_policy},
         )
+    except IdentityRefused:
+        raise
     except Exception as e:
         logger.error(f"PUT of fork PR approval failed: {e}", exc_info=True)
         return None, (
@@ -164,6 +168,7 @@ async def _put_policy(
     return response, None
 
 
+@github_tool("updating fork PR approval policy")
 async def github_update_fork_pr_approval(
     repo_owner: str,
     repo_name: str,
@@ -217,6 +222,3 @@ async def github_update_fork_pr_approval(
     except ConnectionError as conn_error:
         logger.error(f"Connection error updating fork PR approval: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error updating fork PR approval: {e}", exc_info=True)
-        return fail(f"❌ Error updating fork PR approval policy: {str(e)}")

@@ -1,7 +1,6 @@
 """GitHub API client and authentication"""
 
 import logging
-import os
 import re
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -9,18 +8,12 @@ from typing import Any
 
 import aiohttp
 
-from ..identity import current_identity, current_target
+from ..identity import current_target
 from ..identity.app_api import api_base_url
 from ..identity.app_tokens import evict_token
-from ..identity.broker import (
-    LEGACY_IDENTITY,
-    identity_for_target,
-    resolve,
-    strict_refusal,
-)
+from ..identity.broker import LEGACY_IDENTITY, resolve
 from ..identity.credential import fingerprint_of
 from ..identity.owner_ops import check_graphql, check_rest
-from ..identity.policy import is_strict
 from ..identity.refusal import IDENTITY_UNAVAILABLE, IdentityRefused
 from .graphql_errors import summarize_graphql_errors
 
@@ -173,44 +166,6 @@ def _client_for(token: str) -> GitHubClient | None:
     return GitHubClient(
         token=token, session=aiohttp.ClientSession(), base_url=api_base_url()
     )
-
-
-def get_github_client() -> GitHubClient | None:
-    """Get GitHub client with the active identity's token, else GITHUB_TOKEN.
-
-    The identity is set by the tool dispatcher for mapped repos (#340). In
-    strict mode no identity is a ``NO_AGENT_IDENTITY`` refusal and the
-    environment is never read. Prefer :func:`github_client_context`, which
-    goes through the credential broker.
-
-    Raises:
-        IdentityRefused: strict mode and no active identity.
-    """
-    identity = current_identity.get()
-    mapped_app = identity if identity is not None else None
-    if mapped_app is None and is_strict():
-        mapped_app = identity_for_target(current_target.get())
-    if mapped_app is not None and mapped_app.app is not None:
-        raise IdentityRefused(
-            IDENTITY_UNAVAILABLE,
-            current_target.get(),
-            mapped_app.name,
-            "GitHub App identities need github_client_context (async broker)",
-        )
-    if identity is not None and identity.token:
-        logger.info("GitHub API client using identity %s", identity.name)
-        return _client_for(identity.token)
-    if is_strict():
-        target = current_target.get()
-        mapped = identity_for_target(target)
-        if mapped is None or not mapped.token:
-            raise strict_refusal(target)
-        return _client_for(mapped.token)
-    token = os.getenv("GITHUB_TOKEN")
-    if not token:
-        logger.error("No GitHub token configured (GITHUB_TOKEN)")
-        return None
-    return _client_for(token)
 
 
 @asynccontextmanager

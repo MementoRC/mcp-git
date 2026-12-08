@@ -6,6 +6,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from ..utils.tool_failure import fail
+from ._tool import github_tool
 from .client import GraphQLError
 from .graphql_readonly import read_only_violation
 from .workflow_actions import run_guarded
@@ -32,6 +33,7 @@ def _compact(data: Any) -> str:
     )
 
 
+@github_tool("running GraphQL query")
 async def github_graphql_query(
     repo_owner: str,
     repo_name: str,

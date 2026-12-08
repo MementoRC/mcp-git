@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from mcp_server_git.github.client import get_github_client, github_client_context
+from mcp_server_git.github.client import github_client_context
 from mcp_server_git.identity import IdentityError, IdentityRefused, identity_scope
 from mcp_server_git.identity.broker import resolve
 from mcp_server_git.identity.credential import Credential
@@ -265,14 +265,6 @@ def test_github_client_context_raises_refusal_when_strict_and_env_token_planted(
     assert excinfo.value.code == "NO_AGENT_IDENTITY"
 
 
-def test_get_github_client_raises_refusal_when_strict_and_env_token_planted(
-    tmp_path, monkeypatch, planted_env_token
-):
-    _write_config(tmp_path, monkeypatch, "[policy]\nstrict = true\n")
-    with pytest.raises(IdentityRefused):
-        get_github_client()
-
-
 def test_github_client_context_uses_scoped_identity_token_when_target_mapped(
     full_config, planted_env_token
 ):
@@ -310,7 +302,7 @@ def test_resolve_raises_identity_unavailable_when_repo_mapped_to_two_identities(
         asyncio.run(resolve("acme/pilot"))
 
 
-def test_get_github_client_uses_owner_identity_when_strict_and_owner_mapped(
+def test_github_client_context_uses_owner_identity_when_strict_and_owner_mapped(
     tmp_path, monkeypatch, planted_env_token
 ):
     owner = _env_file(tmp_path, "owner", OWNER_TOKEN)
@@ -324,10 +316,7 @@ def test_get_github_client_uses_owner_identity_when_strict_and_owner_mapped(
 
     async def run() -> str | None:
         with identity_scope({"repo_owner": "acme", "repo_name": "x"}):
-            client = get_github_client()
-            assert client is not None
-            token = client.token
-            await client.session.close()
-            return token
+            async with github_client_context() as client:
+                return client.token
 
     assert asyncio.run(run()) == OWNER_TOKEN

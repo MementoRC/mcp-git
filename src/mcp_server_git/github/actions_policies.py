@@ -8,6 +8,7 @@ import logging
 from typing import Any
 
 from mcp_server_git.github._failures import http_failure
+from mcp_server_git.github._tool import github_tool
 from mcp_server_git.github.client import github_client_context
 from mcp_server_git.utils.tool_failure import ToolFailure, fail
 
@@ -210,6 +211,7 @@ async def _fetch_all(
     return fail(f"❌ Actions policies exceed {MAX_PAGES} pages; refusing to truncate.")
 
 
+@github_tool("listing Actions policies")
 async def github_list_actions_policies(
     repo_owner: str | None = None,
     repo_name: str | None = None,
@@ -235,9 +237,6 @@ async def github_list_actions_policies(
         return fail(f"❌ {auth_error}")
     except ConnectionError as conn_error:
         return fail(f"❌ Network connection failed: {conn_error}")
-    except Exception as e:
-        logger.error(f"Error listing Actions policies: {e}", exc_info=True)
-        return fail(f"❌ Error listing Actions policies: {e}")
     if isinstance(policies, ToolFailure):
         return policies
     header = f"{len(policies)} policies for {label}"
@@ -247,6 +246,7 @@ async def github_list_actions_policies(
     return "\n".join(lines)
 
 
+@github_tool("getting Actions policy")
 async def github_get_actions_policy(
     policy_id: int,
     repo_owner: str | None = None,
@@ -273,9 +273,6 @@ async def github_get_actions_policy(
         return fail(f"❌ {auth_error}")
     except ConnectionError as conn_error:
         return fail(f"❌ Network connection failed: {conn_error}")
-    except Exception as e:
-        logger.error(f"Error getting Actions policy: {e}", exc_info=True)
-        return fail(f"❌ Error getting Actions policy: {e}")
     if not isinstance(data, dict):
         return fail(f"❌ Unexpected response for policy {policy_id} on {label}")
     return _format_policy(data, label)

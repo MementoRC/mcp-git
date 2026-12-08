@@ -10,6 +10,9 @@ import json
 import re
 from typing import Any
 
+from mcp_server_git.identity.refusal import IdentityRefused
+
+from ._tool import github_tool
 from .projects_gql import (
     ProjectError,
     fetch_item,
@@ -98,6 +101,7 @@ def _field_equals(item: dict[str, Any], field: str, value: str | None) -> bool:
     return actual is not None and str(actual).lower() == wanted
 
 
+@github_tool("listing project items")
 async def github_project_list_items(
     owner: str,
     owner_type: str,
@@ -147,6 +151,7 @@ def _describe_field(field: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+@github_tool("getting project fields")
 async def github_project_get_fields(
     owner: str, owner_type: str, project_number: int
 ) -> str:
@@ -164,6 +169,7 @@ async def github_project_get_fields(
     return await project_guarded(op)
 
 
+@github_tool("setting project item field")
 async def github_project_set_item_field(
     owner: str,
     owner_type: str,
@@ -203,6 +209,7 @@ async def github_project_set_item_field(
     return await project_guarded(op)
 
 
+@github_tool("clearing project item field")
 async def github_project_clear_item_field(
     owner: str,
     owner_type: str,
@@ -234,6 +241,7 @@ async def github_project_clear_item_field(
     return await project_guarded(op)
 
 
+@github_tool("archiving project item")
 async def github_project_archive_item(
     owner: str,
     owner_type: str,
@@ -281,6 +289,8 @@ async def _set_initial_fields(
                 _SET,
                 {"p": project_id, "i": item_id, "f": target["id"], "v": value_input},
             )
+        except IdentityRefused:
+            raise
         except Exception as exc:
             raise ProjectError(
                 f"Item WAS added (item_id: {item_id}) but setting an initial "
@@ -290,6 +300,7 @@ async def _set_initial_fields(
         done.append(target["name"])
 
 
+@github_tool("adding project item")
 async def github_project_add_item(
     owner: str,
     owner_type: str,

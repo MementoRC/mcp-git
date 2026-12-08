@@ -12,6 +12,7 @@ from typing import Any
 from mcp_server_git.utils.tool_failure import ToolFailure, fail
 
 from ._failures import http_failure
+from ._tool import github_tool
 from .check_runs_paging import fetch_check_runs
 from .workflow_actions import (
     job_run_id,
@@ -120,6 +121,7 @@ async def _rerun_failed(
     return text if any_ok else fail(text)
 
 
+@github_tool("rerunning failed PR checks")
 async def github_rerun_failed_pr_checks(
     repo_owner: str, repo_name: str, pr_number: int, dry_run: bool = False
 ) -> str:
