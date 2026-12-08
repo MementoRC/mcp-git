@@ -29,6 +29,10 @@ from .credential_wire import ENV_NONCE, ENV_SOCKET, MAX_LINE_BYTES
 from .refusal import IdentityRefused
 
 logger = logging.getLogger(__name__)
+# The servers default to WARNING (no -v), which would hide the one INFO line per
+# served grant that shows the helper was used. Records still propagate to the
+# root stderr handler (and so the journal); the root level is left alone.
+logger.setLevel(logging.INFO)
 
 __all__ = ["CredentialServer", "credential_grant", "shared_server"]
 
@@ -105,6 +109,12 @@ class CredentialServer:
             return _deny("grant revoked while the broker was resolving")
         if credential.identity != grant.identity:
             return _deny("identity changed since the call started")
+        logger.info(
+            "credential grant served identity=%s target=%s host=%s",
+            credential.identity,
+            target,
+            _text(request, "host"),
+        )
         return {"ok": True, "password": credential.token}
 
     async def _handle(

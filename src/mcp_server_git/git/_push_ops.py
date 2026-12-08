@@ -13,6 +13,7 @@ from ._push_auth import (
     PushAuth,
     configured_push_url,
     is_github_https,
+    refuse_ungranted_push,
     run_push,
 )
 from ._transport_auth import push_transport_auth
@@ -266,7 +267,8 @@ def _push_with_system_git(
     force: bool,
     force_with_lease: bool,
 ) -> str:
-    """Fallback to system git with credential helpers."""
+    """Fallback to system git with credential helpers (never under identity/strict)."""
+    refuse_ungranted_push(url)
     logger.debug("🔍 DEBUG: NO TOKEN FOUND - falling back to system git")
     logger.info("No GitHub token available, falling back to system git authentication")
     try:
@@ -309,7 +311,8 @@ def _push_regular(
     force: bool,
     force_with_lease: bool,
 ) -> str:
-    """Regular push (SSH or non-GitHub remotes)."""
+    """Regular push (SSH or non-GitHub remotes; never under identity/strict)."""
+    refuse_ungranted_push(url)
     try:
         repo.git.push(*push_args)
         return success_msg

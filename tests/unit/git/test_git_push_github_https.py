@@ -56,7 +56,8 @@ def test_git_push_returns_token_auth_success_when_github_token_set(
     assert result == (
         "✅ Successfully pushed main to origin (set upstream tracking)"
         " (dry-run; no remote state modified)"
-        "\n🔐 Used server GitHub token (GITHUB_TOKEN environment variable)"
+        "\n🔐 Authenticated via per-call credential helper"
+        " (GITHUB_TOKEN environment variable)"
     )
     push = https_repo.git.push
     assert push.call_args.args == ("--set-upstream", "origin", "main", "--dry-run")

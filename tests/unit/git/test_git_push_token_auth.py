@@ -22,7 +22,10 @@ TOKEN = "ghp_testtoken1234567890"
 GRANT_KEYS = {ENV_SOCKET, ENV_NONCE}
 GITHUB_URL = "https://github.com/owner/repo.git"
 BROKEN_HELPER = "!/nonexistent/gh auth git-credential"
-ENV_NOTE = "\n🔐 Used server GitHub token (GITHUB_TOKEN environment variable)"
+ENV_NOTE = (
+    "\n🔐 Authenticated via per-call credential helper"
+    " (GITHUB_TOKEN environment variable)"
+)
 
 Calls = list[tuple[list[str], dict[str, str] | None]]
 
@@ -147,7 +150,7 @@ def test_git_push_uses_system_git_when_token_only_in_repo_dotenv(
 
     result = git_push(work_repo)
 
-    assert "Used server GitHub token" not in result
+    assert "per-call credential helper" not in result
     assert TOKEN not in result
 
 

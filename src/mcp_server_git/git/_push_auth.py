@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from ..identity import slug_from_url
 from ..identity.broker import LEGACY_IDENTITY, identity_for_target, strict_refusal
 from ..identity.policy import is_strict
+from ..identity.refusal import IDENTITY_UNAVAILABLE, IdentityRefused
 from ..utils.git_import import Repo
 from ._github_token import resolve_github_token
 from ._remote_url import RemoteKind, classify_remote_url
@@ -24,6 +25,7 @@ __all__ = [
     "PushAuth",
     "configured_push_url",
     "is_github_https",
+    "refuse_ungranted_push",
     "resolve_identity_auth",
     "resolve_push_auth",
     "run_push",
@@ -49,8 +51,11 @@ class PushAuth:
     def success_note(self) -> str:
         if self.source.startswith(IDENTITY_PREFIX):
             name = self.source.removeprefix(IDENTITY_PREFIX)
-            return f"\n🔐 Used server GitHub token (identity token)\nidentity: {name}"
-        return f"\n🔐 Used server GitHub token ({_SOURCE_LABELS[self.source]})"
+            return (
+                f"\n🔐 Authenticated via per-call credential helper (identity: {name})"
+            )
+        label = _SOURCE_LABELS[self.source]
+        return f"\n🔐 Authenticated via per-call credential helper ({label})"
 
 
 def configured_push_url(repo: Repo, remote: str) -> str:
@@ -111,6 +116,24 @@ def resolve_push_auth(repo: Repo, url: str) -> PushAuth | None:
             raise strict_refusal(slug)
         return None
     return PushAuth("env", (slug,))
+
+
+def refuse_ungranted_push(url: str) -> None:
+    """Refuse a push that would run without the credential helper.
+
+    Raises:
+        IdentityRefused: strict mode is on or an identity applies to *url*
+            (``IDENTITY_UNAVAILABLE``); non-strict unmapped repos pass.
+    """
+    if is_strict() or resolve_identity_auth(url) is not None:
+        slug = slug_from_url(url) if is_github_https(url) else None
+        raise IdentityRefused(
+            IDENTITY_UNAVAILABLE,
+            slug,
+            None,
+            "push fallback has no credential grant; refusing to push without "
+            "the per-call credential helper",
+        )
 
 
 def run_push(repo: Repo, args: list[str], auth: PushAuth | None) -> None:
