@@ -66,7 +66,7 @@ def match_target(grant: NonceGrant, protocol: str, host: str, path: str) -> str 
 
     Accepts https + github.com only; the path may carry a ``.git`` suffix.
     """
-    if protocol != "https" or host.lower() != _GITHUB_HOST:
+    if protocol != "https" or host.lower() not in (_GITHUB_HOST, f"{_GITHUB_HOST}:443"):
         return None
     slug = path.strip("/").removesuffix(".git").casefold()
     return next((t for t in grant.targets if t.casefold() == slug), None)

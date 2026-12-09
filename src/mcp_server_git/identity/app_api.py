@@ -123,6 +123,12 @@ def _parse_expiry(value: object, ctx: Ctx) -> datetime:
     return expires
 
 
+def _is_suspended(data: object) -> bool:
+    """GitHub answers a suspended installation with 403 "...has been suspended"."""
+    message = data.get("message") if isinstance(data, dict) else None
+    return isinstance(message, str) and "suspended" in message.lower()
+
+
 async def mint_token(
     app_jwt: str,
     installation_id: int,
@@ -137,7 +143,7 @@ async def mint_token(
     path = f"/app/installations/{installation_id}/access_tokens"
     body = {"repositories": [repo]} if repo else None
     status, data = await _call("POST", path, app_jwt, ctx, body)
-    if status in (403, 404):
+    if status == 404 or (status == 403 and _is_suspended(data)):
         raise ctx.not_installed(owner)
     token = data.get("token") if isinstance(data, dict) else None
     if status != 201 or not isinstance(token, str) or not token:

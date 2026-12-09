@@ -17,10 +17,13 @@ from ..utils.git_import import Repo
 from ._push_auth import (
     PushAuth,
     is_github_https,
+    refuse_ungranted_push,
     resolve_identity_auth,
     resolve_push_auth,
 )
 from ._remote_url import (
+    RemoteKind,
+    classify_remote_url,
     effective_remote_url,
     effective_remote_urls,
     ensure_strict_transport,
@@ -50,6 +53,8 @@ def url_transport_auth(url: str) -> PushAuth | None:
     auth = resolve_identity_auth(url)
     if auth is None and is_strict() and is_github_https(url):
         raise strict_refusal(slug_from_url(url))
+    if auth is None and classify_remote_url(url) is RemoteKind.SSH:
+        refuse_ungranted_push(url)  # a mapped repo never falls to ambient SSH keys
     return auth
 
 

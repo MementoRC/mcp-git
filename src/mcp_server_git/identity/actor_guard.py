@@ -36,7 +36,7 @@ __all__ = ["reset_actor_guard", "verify"]
 _TIMEOUT_S = 15
 _logins: dict[str, str] = {}  # fingerprint -> lower-cased login
 _warned: set[str] = set()
-_flights: dict[str, asyncio.Lock] = {}
+_flights: dict[tuple[str, int], asyncio.Lock] = {}
 
 
 def reset_actor_guard() -> None:
@@ -77,7 +77,10 @@ async def _login_of(cred: Credential, target: str | None) -> str | None:
     if cached is not None:
         return cached
     # Single flight per fingerprint: concurrent first uses share one GET /user.
-    async with _flights.setdefault(cred.fingerprint, asyncio.Lock()):
+    # asyncio.Lock binds to the loop that contends on it; the credential server
+    # resolves on its own loop, so the lock is per (fingerprint, running loop).
+    flight = (cred.fingerprint, id(asyncio.get_running_loop()))
+    async with _flights.setdefault(flight, asyncio.Lock()):
         cached = _logins.get(cred.fingerprint)
         if cached is not None:
             return cached

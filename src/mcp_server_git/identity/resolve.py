@@ -9,7 +9,7 @@ __all__ = ["identity_for_repo", "slug_from_url"]
 
 _GITHUB_URL = re.compile(
     r"^(?:https?://(?:[^@/]+@)?|ssh://(?:[^@/]+@)?|git@)"
-    r"github\.com[:/]+([^/\s]+)/([^/\s]+?)(?:\.git)?/?$",
+    r"github\.com(?::\d+(?=/))?[:/]+([^/\s]+)/([^/\s]+?)(?:\.git)?/?$",
     re.IGNORECASE,
 )
 

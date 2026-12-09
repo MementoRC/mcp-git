@@ -16,6 +16,7 @@ import logging
 import os
 import threading
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
@@ -31,6 +32,7 @@ __all__ = [
     "AppSpec",
     "IdentityError",
     "RepoIdentity",
+    "on_map_reload",
     "config_path",
     "identity_default",
     "identity_for_owner",
@@ -104,6 +106,13 @@ class _ParsedEntry(NamedTuple):
 # (path, mtime_ns) -> parsed map, or the invalid-map reason (a str).
 _cache: dict[tuple[str, int], _IdentityMap | str] = {}
 _cache_lock = threading.Lock()
+_reload_hooks: list[Callable[[], None]] = []
+
+
+def on_map_reload(hook: Callable[[], None]) -> None:
+    """Run *hook* whenever ``identities.toml`` changes (token cache invalidation)."""
+    if hook not in _reload_hooks:
+        _reload_hooks.append(hook)
 
 
 def config_path() -> Path:
@@ -237,6 +246,9 @@ def _load_map() -> _IdentityMap:
         return _IdentityMap({}, {})
     with _cache_lock:
         if key not in _cache:
+            if _cache:  # identities.toml changed: drop state derived from it
+                for hook in _reload_hooks:
+                    hook()
             _cache.clear()
             _cache[key] = _parse(path)
         loaded = _cache[key]
@@ -254,9 +266,13 @@ def _build_app(name: str, app: AppSpec) -> RepoIdentity:
             "missing or unreadable"
         ) from None
     if mode & 0o077:
-        raise IdentityError(
-            f"identity '{name}': private key {app.private_key_file} is group/world "
-            f"accessible (mode {mode & 0o777:04o}); chmod 600 it"
+        # Spec: a key mode other than 0600 is a warning only.
+        logger.warning(
+            "identity '%s': private key %s is group/world accessible "
+            "(mode %04o); chmod 600 it",
+            name,
+            app.private_key_file,
+            mode & 0o777,
         )
     return RepoIdentity(
         name=name,

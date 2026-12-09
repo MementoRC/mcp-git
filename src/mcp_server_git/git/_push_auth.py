@@ -15,7 +15,7 @@ from ..identity.policy import is_strict
 from ..identity.refusal import IDENTITY_UNAVAILABLE, IdentityRefused
 from ..utils.git_import import Repo
 from ._github_token import resolve_github_token
-from ._remote_url import RemoteKind, classify_remote_url
+from ._remote_url import RemoteKind, classify_remote_url, refuse_embedded_secret
 from ._transport_grant import transport_env
 
 logger = logging.getLogger(__name__)
@@ -68,7 +68,9 @@ def configured_push_url(repo: Repo, remote: str) -> str:
     try:
         remote_obj = repo.remote(remote)
     except ValueError:
-        return remote if "://" in remote else ""
+        # A literal URL: scheme form or scp-like (ref names, so remote names,
+        # cannot contain ':').
+        return remote if "://" in remote or ":" in remote else ""
     url = getattr(remote_obj, "pushurl", None)
     if not isinstance(url, str):
         url = getattr(remote_obj, "url", None)
@@ -95,6 +97,7 @@ def resolve_identity_auth(url: str) -> PushAuth | None:
     identity = identity_for_target(slug)
     if identity is None or not (identity.app is not None or identity.token):
         return None
+    refuse_embedded_secret(url)
     logger.info("Git transport using identity %s", identity.name)
     return PushAuth(f"{IDENTITY_PREFIX}{identity.name}", (slug,))
 
@@ -121,10 +124,14 @@ def resolve_push_auth(repo: Repo, url: str) -> PushAuth | None:
 def refuse_ungranted_push(url: str) -> None:
     """Refuse a push that would run without the credential helper.
 
+    Local paths and ``file://`` targets use no credentials, so they pass.
+
     Raises:
         IdentityRefused: strict mode is on or an identity applies to *url*
             (``IDENTITY_UNAVAILABLE``); non-strict unmapped repos pass.
     """
+    if url and classify_remote_url(url) is RemoteKind.FILE:
+        return
     slug = slug_from_url(url)  # any GitHub URL form, SSH included
     identity = identity_for_target(slug) if slug else None
     mapped = identity is not None and (identity.app is not None or identity.token)
@@ -133,7 +140,7 @@ def refuse_ungranted_push(url: str) -> None:
             IDENTITY_UNAVAILABLE,
             slug,
             None,
-            "push fallback has no credential grant; refusing to push without "
+            "no credential grant for this transport; refusing to run without "
             "the per-call credential helper",
         )
 

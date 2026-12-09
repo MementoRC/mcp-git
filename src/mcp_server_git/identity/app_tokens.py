@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 
 from .app_api import Ctx, lookup_installation, mint_token
 from .app_jwt import build_app_jwt
-from .config import AppSpec, RepoIdentity
+from .config import AppSpec, RepoIdentity, on_map_reload
 from .credential import Credential
 from .refusal import IDENTITY_UNAVAILABLE, NO_AGENT_IDENTITY, IdentityRefused
 
@@ -36,6 +36,15 @@ def reset_app_caches() -> None:
     _tokens.clear()
     _installations.clear()
     _locks.clear()
+
+
+def _invalidate_on_reload() -> None:
+    """identities.toml changed: minted tokens and installation ids may be stale."""
+    _tokens.clear()
+    _installations.clear()
+
+
+on_map_reload(_invalidate_on_reload)
 
 
 def evict_token(fingerprint: str) -> bool:

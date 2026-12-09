@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 from ..identity import slug_from_url
 from ..identity.policy import is_strict
-from ..identity.refusal import NO_AGENT_IDENTITY, IdentityRefused
+from ..identity.refusal import IDENTITY_UNAVAILABLE, NO_AGENT_IDENTITY, IdentityRefused
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.git_import import git as _gitpython
 
@@ -22,6 +22,7 @@ __all__ = [
     "effective_remote_url",
     "effective_remote_urls",
     "ensure_strict_transport",
+    "refuse_embedded_secret",
 ]
 
 _SSH_SCHEMES = frozenset({"ssh", "git+ssh", "ssh+git"})
@@ -102,6 +103,28 @@ def effective_remote_url(repo: Repo | None, remote: str, *, push: bool = False) 
     return effective_remote_urls(repo, remote, push=push)[0]
 
 
+def refuse_embedded_secret(url: str) -> None:
+    """Refuse an https URL carrying a password: git would use it without the helper.
+
+    Raises:
+        IdentityRefused: ``IDENTITY_UNAVAILABLE`` (the message never echoes the URL).
+    """
+    if _is_scp_like(url.strip()):
+        return
+    try:
+        password = urlsplit(url.strip()).password
+    except ValueError:
+        password = None
+    if password:
+        raise IdentityRefused(
+            IDENTITY_UNAVAILABLE,
+            slug_from_url(url),
+            None,
+            "the remote URL embeds credentials, which would bypass the per-call "
+            "credential helper; remove them from the remote URL",
+        )
+
+
 def ensure_strict_transport(url: str) -> None:
     """Strict mode: refuse a network target that is not https github.com.
 
@@ -112,6 +135,7 @@ def ensure_strict_transport(url: str) -> None:
     """
     if not is_strict():
         return
+    refuse_embedded_secret(url)
     if classify_remote_url(url) in (RemoteKind.HTTPS_GITHUB, RemoteKind.FILE):
         return
     raise IdentityRefused(NO_AGENT_IDENTITY, slug_from_url(url), None, _HINT)

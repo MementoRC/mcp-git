@@ -190,16 +190,16 @@ async def test_resolve_refuses_no_agent_identity_when_app_not_installed(
     assert "not installed on acme" in str(exc.value)
 
 
-async def test_resolve_refuses_unavailable_when_key_is_group_readable(
-    tmp_path, monkeypatch, rsa_key, github
+async def test_resolve_warns_and_mints_when_key_is_group_readable(
+    tmp_path, monkeypatch, rsa_key, github, caplog
 ):
+    """Spec: a key mode other than 0600 is a warning only."""
     rsa_key[0].chmod(0o644)
     _config(tmp_path, monkeypatch, rsa_key[0], f"installation_id = {INSTALLATION_ID}")
-    with pytest.raises(IdentityRefused) as exc:
-        await resolve("acme/repo")
-    assert exc.value.code == IDENTITY_UNAVAILABLE
-    assert "chmod 600" in str(exc.value)
-    assert github.mints == 0
+    cred = await resolve("acme/repo")
+    assert cred.token
+    assert "chmod 600" in caplog.text
+    assert github.mints == 1
 
 
 async def test_resolve_refuses_unavailable_when_env_file_and_app_are_mixed(

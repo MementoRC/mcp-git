@@ -55,7 +55,7 @@ def _text(request: dict[str, Any], key: str) -> str:
 
 
 def _deny(reason: str) -> dict[str, object]:
-    logger.warning("credential helper request refused: %s", reason)
+    logger.warning("git helper request refused: %s", reason)
     return {"ok": False, "error": "refused"}
 
 
@@ -161,10 +161,10 @@ class CredentialServer:
         loop.close()
 
     def start(self) -> None:
+        # mkdtemp creates the directory owner-only (0700) atomically.
         directory = Path(
             tempfile.mkdtemp(prefix=f"mcpcred-{os.getpid()}-", dir=_runtime_base())
         )
-        os.chmod(directory, 0o700)
         path = directory / "cred.sock"
         if len(str(path)) > _MAX_SOCKET_PATH:
             shutil.rmtree(directory, ignore_errors=True)

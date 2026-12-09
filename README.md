@@ -282,6 +282,8 @@ GIT_COMMITTER_NAME=...
 GIT_COMMITTER_EMAIL=...
 ```
 
+**`owner_logins`** (under `[policy]`, for the actor guard): list **every owner-equivalent account** you control, for example `owner_logins = ["your-login"]`. The guard refuses (strict) or warns (non-strict) when a mapped identity's credential acts as one of them. It cannot discover other accounts you control, so an account missing from this list is not checked.
+
 **Adding an identity**: edit the TOML (or add an env file). The map reloads when the file's mtime changes; no restart needed. A missing map file means no identities (default behaviour).
 
 **Fail closed**: a mapped repo never silently runs as the owner. A missing or unreadable env file, an env file without `GITHUB_TOKEN`, or (for commits) a missing signing key or author name/email produces a tool error. An invalid map file (bad TOML, `env_file` not a string, `repos` not a list of strings) makes every identity lookup, and so every push, commit and repo-scoped API call, return a tool error until the file is fixed, because the server cannot tell which repos were meant to be mapped. Error messages name the problem, never secret values.
@@ -298,7 +300,7 @@ GIT_COMMITTER_EMAIL=...
 ```toml
 [identities.ai-github-bot]
 app_id = 123456
-private_key_file = "~/.config/mcp-git/ai-github-bot.pem"   # chmod 600, else refused
+private_key_file = "~/.config/mcp-git/ai-github-bot.pem"   # chmod 600 (other modes only log a warning)
 installation_id = 7890123        # optional; looked up per owner/repo when omitted
 gpg_key = "ABCD1234"             # commit attribution, required for git_commit
 author_name = "ai-github-bot[bot]"
@@ -306,7 +308,7 @@ author_email = "123456+ai-github-bot[bot]@users.noreply.github.com"
 repos = ["MementoRC/roth_planner"]
 ```
 
-The server signs a short-lived App JWT, finds the installation, and mints an installation token (cached, refreshed with under 5 minutes left). For a repo target the token is restricted to that one repository. If the App is not installed, or the installation is suspended, the call is refused with `NO_AGENT_IDENTITY`; a rate limit or API failure is `IDENTITY_UNAVAILABLE`. GitHub API tools (through the credential broker) support App identities; `git push` with an App identity is refused until the git credential helper lands (issue #362, PR 1b).
+The server signs a short-lived App JWT, finds the installation, and mints an installation token (cached, refreshed with under 5 minutes left). For a repo target the token is restricted to that one repository. If the App is not installed, or the installation is suspended, the call is refused with `NO_AGENT_IDENTITY`; a rate limit or API failure is `IDENTITY_UNAVAILABLE`. GitHub API tools (through the credential broker) and git transport (`git push`, fetch, pull, clone, submodules, through the per-call credential helper) both support App identities. Editing `identities.toml` invalidates the cached App tokens and installation ids.
 
 **Limits**: tag, merge, cherry-pick and rebase commits still use the default identity.
 

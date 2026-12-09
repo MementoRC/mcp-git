@@ -6,7 +6,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from .config import RepoIdentity, identity_for_owner, identity_for_slug
+from .app_api import valid_segment
+from .config import IdentityError, RepoIdentity, identity_for_owner, identity_for_slug
 
 logger = logging.getLogger(__name__)
 
@@ -39,12 +40,23 @@ def _owner_only_label(parameters: dict[str, Any]) -> str | None:
     return org if isinstance(org, str) and org else None
 
 
+def _checked_segment(value: str, field: str) -> str:
+    """A GitHub owner/repo name; ``..``, slashes or other path syntax would let
+    the REST layer reach a repository the identity mapping never saw."""
+    if not valid_segment(value):
+        raise IdentityError(f"invalid {field}: not a GitHub owner/repository name")
+    return value
+
+
 def _target_of(parameters: dict[str, Any]) -> str | None:
     """``owner/repo`` for repo calls, a bare owner for owner-level calls."""
     owner = parameters.get("repo_owner")
     name = parameters.get("repo_name")
     if isinstance(owner, str) and isinstance(name, str):
-        return f"{owner}/{name}"
+        return (
+            f"{_checked_segment(owner, 'repo_owner')}/"
+            f"{_checked_segment(name, 'repo_name')}"
+        )
     if owner is None and name is None:
         return _owner_only_label(parameters)
     return None
