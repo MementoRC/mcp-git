@@ -25,6 +25,7 @@ from mcp_server_git.identity.credential_wire import ENV_NONCE, ENV_SOCKET, HELPE
 
 TOKEN = "ghp_" + "t" * 36
 TARGET = "acme/widget"
+SRC_DIR = Path(__file__).resolve().parents[1] / "src"
 BROKEN_HELPER = "!/nonexistent/gh auth git-credential"
 
 
@@ -64,12 +65,22 @@ def _run_helper(
     path: str = f"{TARGET}.git",
     op: str = "get",
 ) -> subprocess.CompletedProcess:
+    # The child does not inherit pytest's ``pythonpath`` ini setting and CI does
+    # not install the package, so hand it the absolute src dir (prepended).
+    pythonpath = os.pathsep.join(
+        p for p in (str(SRC_DIR), os.environ.get("PYTHONPATH", "")) if p
+    )
     return subprocess.run(
         [sys.executable, "-m", HELPER_MODULE, op],
         input=f"protocol=https\nhost={host}\npath={path}\n\n",
         capture_output=True,
         text=True,
-        env={**os.environ, ENV_SOCKET: str(sock), ENV_NONCE: nonce},
+        env={
+            **os.environ,
+            "PYTHONPATH": pythonpath,
+            ENV_SOCKET: str(sock),
+            ENV_NONCE: nonce,
+        },
         timeout=30,
         check=False,
     )
