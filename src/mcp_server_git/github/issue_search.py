@@ -10,6 +10,7 @@ from mcp_server_git.github._paging import clamp_paging
 from mcp_server_git.github._tool import github_tool
 from mcp_server_git.github.client import github_client_context
 from mcp_server_git.github.issues import github_create_issue, github_update_issue
+from mcp_server_git.identity.refusal import IdentityRefused, RefusalFailure
 from mcp_server_git.utils.tool_failure import fail
 
 logger = logging.getLogger(__name__)
@@ -241,6 +242,8 @@ async def github_bulk_update_issues(
                 state=state,
             )
 
+            if isinstance(result, RefusalFailure):
+                raise result.refusal  # typed refusal stays typed (#366)
             if result.startswith("✅"):
                 successful_updates += 1
                 results.append(f"✅ Issue #{issue_number}: Updated")
@@ -248,6 +251,8 @@ async def github_bulk_update_issues(
                 failed_updates += 1
                 results.append(f"❌ Issue #{issue_number}: {result}")
 
+        except IdentityRefused:
+            raise
         except Exception as e:
             failed_updates += 1
             results.append(f"❌ Issue #{issue_number}: Error - {str(e)}")

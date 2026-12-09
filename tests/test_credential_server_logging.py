@@ -1,7 +1,9 @@
 """The credential server logs one INFO line per served grant, never a secret."""
 
 import asyncio
+import json
 import logging
+import time
 
 import pytest
 
@@ -26,7 +28,22 @@ def _answer(server: CredentialServer, nonce: str, path: str) -> dict[str, object
     return asyncio.run(server.answer(request))
 
 
-def test_answer_logs_one_info_line_without_secrets_when_grant_served(
+async def _ask_over_socket(server: CredentialServer, nonce: str) -> dict[str, object]:
+    reader, writer = await asyncio.open_unix_connection(str(server.socket_path))
+    request = {
+        "nonce": nonce,
+        "protocol": "https",
+        "host": "github.com",
+        "path": "acme/widget.git",
+    }
+    writer.write(json.dumps(request).encode() + b"\n")
+    await writer.drain()
+    reply = json.loads(await reader.readline())
+    writer.close()
+    return reply
+
+
+def test_answer_does_not_log_served_when_reply_not_yet_delivered(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     server = CredentialServer(resolver=_resolver)
@@ -34,6 +51,26 @@ def test_answer_logs_one_info_line_without_secrets_when_grant_served(
 
     with caplog.at_level(logging.INFO, logger=LOGGER):
         reply = _answer(server, nonce, "acme/widget.git")
+
+    assert reply == {"ok": True, "password": TOKEN}
+    assert "grant served" not in caplog.text
+
+
+def test_server_logs_one_info_line_without_secrets_when_reply_delivered(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    server = CredentialServer(resolver=_resolver)
+    nonce = server.registry.mint("bot", ("acme/widget",))
+    server.start()
+    try:
+        with caplog.at_level(logging.INFO, logger=LOGGER):
+            reply = asyncio.run(_ask_over_socket(server, nonce))
+            for _ in range(50):  # the line is logged just after the drain
+                if "grant served" in caplog.text:
+                    break
+                time.sleep(0.02)
+    finally:
+        server.stop()
 
     assert reply == {"ok": True, "password": TOKEN}
     records = [r for r in caplog.records if r.name == LOGGER]

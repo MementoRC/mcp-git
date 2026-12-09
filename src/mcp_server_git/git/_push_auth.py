@@ -125,8 +125,10 @@ def refuse_ungranted_push(url: str) -> None:
         IdentityRefused: strict mode is on or an identity applies to *url*
             (``IDENTITY_UNAVAILABLE``); non-strict unmapped repos pass.
     """
-    if is_strict() or resolve_identity_auth(url) is not None:
-        slug = slug_from_url(url) if is_github_https(url) else None
+    slug = slug_from_url(url)  # any GitHub URL form, SSH included
+    identity = identity_for_target(slug) if slug else None
+    mapped = identity is not None and (identity.app is not None or identity.token)
+    if is_strict() or mapped:
         raise IdentityRefused(
             IDENTITY_UNAVAILABLE,
             slug,

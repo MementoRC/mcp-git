@@ -33,7 +33,6 @@ BROAD_HANDLER_ALLOWLIST: dict[tuple[str, str], str] = {
     ("github/client.py", "github_client_context"): "session close in cleanup",
     ("github/contents.py", "_decode_content"): "base64 decoding only",
     ("github/fork_pr_approval.py", "_forbidden_failure"): "reads an error body only",
-    ("github/issue_search.py", "github_bulk_update_issues"): "calls a wrapped tool",
     ("github/release_assets.py", "_load_upload_file"): "local file read only",
     ("github/release_assets.py", "_guess_content_type"): "mimetypes lookup only",
     ("github/workflow_dispatch.py", "_response_run_id"): "parses a response body",

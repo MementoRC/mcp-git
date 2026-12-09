@@ -38,7 +38,8 @@ def github_tool(
                 return refusal.as_failure()
             except Exception as e:
                 reason = redact(str(e))
-                logger.error("Error %s: %s", action, reason, exc_info=True)
+                # No exc_info: a traceback can carry the unredacted message.
+                logger.error("Error %s: %s (%s)", action, reason, type(e).__name__)
                 return fail(f"❌ Error {action}: {reason}")
 
         setattr(wrapper, TOOL_MARKER, True)

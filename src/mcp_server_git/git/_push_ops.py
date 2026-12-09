@@ -431,6 +431,8 @@ def git_push(
 
         url = configured_push_url(repo, remote)
         auth = push_transport_auth(repo, remote, url)
+        if auth is None and (refspec is not None or delete):
+            refuse_ungranted_push(url)  # raw refspec/delete never use ambient creds
         if refspec is not None:
             return _push_refspec(
                 repo,
