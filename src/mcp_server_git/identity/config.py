@@ -266,13 +266,11 @@ def _build_app(name: str, app: AppSpec) -> RepoIdentity:
             "missing or unreadable"
         ) from None
     if mode & 0o077:
-        # Spec: a key mode other than 0600 is a warning only.
-        logger.warning(
-            "identity '%s': private key %s is group/world accessible "
-            "(mode %04o); chmod 600 it",
-            name,
-            app.private_key_file,
-            mode & 0o777,
+        # Owner decision 2026-12-09: group/world-accessible keys are refused.
+        raise IdentityError(
+            f"identity '{name}': private key {app.private_key_file} is "
+            f"group/world accessible (mode {mode & 0o777:04o}); "
+            f"chmod 600 {app.private_key_file}"
         )
     return RepoIdentity(
         name=name,

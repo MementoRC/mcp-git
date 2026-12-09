@@ -190,15 +190,29 @@ async def test_resolve_refuses_no_agent_identity_when_app_not_installed(
     assert "not installed on acme" in str(exc.value)
 
 
-async def test_resolve_warns_and_mints_when_key_is_group_readable(
-    tmp_path, monkeypatch, rsa_key, github, caplog
+@pytest.mark.parametrize("mode", [0o640, 0o644])
+async def test_resolve_refuses_unavailable_when_key_is_group_or_world_readable(
+    tmp_path, monkeypatch, rsa_key, github, mode
 ):
-    """Spec: a key mode other than 0600 is a warning only."""
-    rsa_key[0].chmod(0o644)
+    """Owner decision 2026-12-09: a group/world-accessible key is refused."""
+    rsa_key[0].chmod(mode)
+    _config(tmp_path, monkeypatch, rsa_key[0], f"installation_id = {INSTALLATION_ID}")
+    with pytest.raises(IdentityRefused) as exc:
+        await resolve("acme/repo")
+    assert exc.value.code == IDENTITY_UNAVAILABLE
+    assert f"chmod 600 {rsa_key[0]}" in str(exc.value)
+    assert github.mints == 0
+    assert github.lookups == []
+
+
+@pytest.mark.parametrize("mode", [0o600, 0o400])
+async def test_resolve_mints_when_key_is_owner_only(
+    tmp_path, monkeypatch, rsa_key, github, mode
+):
+    rsa_key[0].chmod(mode)
     _config(tmp_path, monkeypatch, rsa_key[0], f"installation_id = {INSTALLATION_ID}")
     cred = await resolve("acme/repo")
     assert cred.token
-    assert "chmod 600" in caplog.text
     assert github.mints == 1
 
 

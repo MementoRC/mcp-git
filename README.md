@@ -300,7 +300,7 @@ GIT_COMMITTER_EMAIL=...
 ```toml
 [identities.ai-github-bot]
 app_id = 123456
-private_key_file = "~/.config/mcp-git/ai-github-bot.pem"   # chmod 600 (other modes only log a warning)
+private_key_file = "~/.config/mcp-git/ai-github-bot.pem"   # chmod 600 (a group/world-accessible key is refused: IDENTITY_UNAVAILABLE)
 installation_id = 7890123        # optional; looked up per owner/repo when omitted
 gpg_key = "ABCD1234"             # commit attribution, required for git_commit
 author_name = "ai-github-bot[bot]"
