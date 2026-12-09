@@ -15,6 +15,7 @@ from typing import Any, cast
 from jsonschema import ValidationError, validate
 
 from ..identity import IdentityError, IdentityRefused, identity_scope
+from ..identity.merge_gate import refuse_if_gated_merge_tool
 from ..identity.owner_ops import refuse_if_owner_only_tool
 from ..identity.refusal import unavailable
 from ..server_metadata import build_server_info
@@ -171,6 +172,7 @@ async def _validate_and_run(
     try:
         with identity_scope(parameters):
             refuse_if_owner_only_tool(tool_name, tool_def.requires_owner)
+            await refuse_if_gated_merge_tool(tool_def.merges_pr)
             if inspect.iscoroutinefunction(tool_def.implementation):
                 result = await tool_def.implementation(**parameters)
             else:

@@ -8,6 +8,7 @@ request is recorded and answered ``200 {}``.
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
@@ -21,6 +22,10 @@ class FakeApi:
         self.logins: dict[str, str] = {}
         self.requests: list[tuple[str, str]] = []
         self.reject_repo_calls = False  # answer 401 to /repos/... (dead App token)
+        # Canned ``path -> (status, JSON body)`` answers; the last query string
+        # seen per path is kept in ``queries``.
+        self.responses: dict[str, tuple[int, Any]] = {}
+        self.queries: dict[str, dict[str, str]] = {}
         self.mints = 0
         # When set, ``POST .../access_tokens`` answers (status, JSON body, headers).
         self.mint_error: tuple[int, dict, dict[str, str]] | None = None
@@ -43,6 +48,10 @@ class FakeApi:
                 status, body, headers = self.mint_error
                 return web.json_response(body, status=status, headers=headers)
             return self._mint()
+        self.queries[request.path] = dict(request.query)
+        if request.path in self.responses:
+            status, body = self.responses[request.path]
+            return web.json_response(body, status=status)
         if self.reject_repo_calls and request.path.startswith("/repos/"):
             return web.json_response({"message": "Bad credentials"}, status=401)
         if request.path == "/user":

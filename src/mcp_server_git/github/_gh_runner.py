@@ -13,6 +13,7 @@ import tempfile
 
 from ..identity.broker import resolve
 from ..identity.env_policy import SERVER_SCRUB, build_child_env
+from ..identity.merge_gate import refuse_gh_merge
 from ..identity.policy import is_strict
 from ..identity.refusal import NO_AGENT_IDENTITY, IdentityRefused
 from ..identity.resolve import slug_from_url
@@ -69,9 +70,11 @@ async def _run_gh_command(args: list[str], cwd: str) -> tuple[str, str, int]:
     """Run GitHub CLI command and return stdout, stderr, and return code.
 
     Raises:
-        IdentityRefused: no usable identity (strict mode) -- before any spawn.
+        IdentityRefused: no usable identity (strict mode), or a merge on an
+            oracle-gated repo -- before any spawn.
     """
     token = await _gh_token(cwd)
+    await refuse_gh_merge(args, _target_for(cwd), token)
     try:
         result = await asyncio.to_thread(_spawn_gh, args, cwd, token)
         return result.stdout, result.stderr, result.returncode

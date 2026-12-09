@@ -77,6 +77,7 @@ from ..github.models import (
     GitHubUpdateWorkflowPermissions,
     GitHubUploadReleaseAsset,
 )
+from ..github.models_rule_suites import GitHubGetRuleSuite, GitHubListRuleSuites
 from .interface import ToolDefinition
 from .registry_github_graphql import graphql_tool_definitions
 from .registry_github_issue_comments import issue_comment_tool_definitions
@@ -96,6 +97,16 @@ _FORK_PR_APPROVAL_KEYWORDS = (
     "first-time contributor",
     "workflow approval",
     "actions approval",
+)
+_RULE_SUITE_KEYWORDS = (
+    "rule suite",
+    "rule suites",
+    "ruleset insights",
+    "ruleset evaluations",
+    "bypass",
+    "bypassed",
+    "merge audit",
+    "ruleset",
 )
 _ACTIONS_POLICY_KEYWORDS = (
     "actions policy",
@@ -292,6 +303,7 @@ def _register_github_tools(interface: Any, github_service: Any):
             implementation=github_ops.github_merge_pr,
             description="Merge a pull request",
             schema=GitHubMergePR.model_json_schema(),
+            merges_pr=True,
             domain="github",
             complexity="focused",
         ),
@@ -417,6 +429,24 @@ def _register_github_tools(interface: Any, github_service: Any):
             domain="github",
             complexity="focused",
             keywords=_ACTIONS_POLICY_KEYWORDS,
+        ),
+        ToolDefinition(
+            name="github_list_rule_suites",
+            implementation=github_ops.github_list_rule_suites,
+            description="Read-only: list ruleset evaluations (rule suites) for a repository, filterable by ref, time_period, actor_name, rule_suite_result and (client-side) after_sha/head_sha; one compact line each with actor, before..after sha, ref, result and evaluation_result",
+            schema=GitHubListRuleSuites.model_json_schema(),
+            domain="github",
+            complexity="focused",
+            keywords=_RULE_SUITE_KEYWORDS,
+        ),
+        ToolDefinition(
+            name="github_get_rule_suite",
+            implementation=github_ops.github_get_rule_suite,
+            description="Read-only: get one rule suite by rule_suite_id with each rule's source, type, enforcement, result and details",
+            schema=GitHubGetRuleSuite.model_json_schema(),
+            domain="github",
+            complexity="focused",
+            keywords=_RULE_SUITE_KEYWORDS,
         ),
         ToolDefinition(
             name="github_get_fork_pr_approval",

@@ -22,6 +22,7 @@ from fastmcp import FastMCP
 
 from mcp_server_git.config import config_manager
 from mcp_server_git.identity import IdentityError, IdentityRefused, identity_scope
+from mcp_server_git.identity.merge_gate import refuse_if_gated_merge_tool
 from mcp_server_git.identity.owner_ops import refuse_if_owner_only_tool
 from mcp_server_git.identity.refusal import unavailable
 from mcp_server_git.utils.credential_helpers import credential_helper_health
@@ -84,6 +85,7 @@ class ToolDefinition:
         relative_path_params: set[str] | None = None,
         keywords: tuple[str, ...] = (),
         requires_owner: bool = False,
+        merges_pr: bool = False,
     ):
         """Initialize a ToolDefinition.
 
@@ -105,8 +107,12 @@ class ToolDefinition:
             requires_owner: The GitHub operation needs owner/admin rights.
                 The dispatch refuses it with ``OWNER_OPERATION_REFUSED``
                 before any request (#362).
+            merges_pr: The tool can merge a PR or enable auto-merge. The
+                dispatch refuses it with ``GATED_REPO_MERGE_REFUSED`` on an
+                oracle-gated repo before any merge request.
         """
         self.requires_owner = requires_owner
+        self.merges_pr = merges_pr
         self.keywords = tuple(keywords)
         self.name = name
         self.implementation = implementation
@@ -384,6 +390,7 @@ class GitLeanInterface:
             try:
                 with identity_scope(parameters):
                     refuse_if_owner_only_tool(tool_name, tool_def.requires_owner)
+                    await refuse_if_gated_merge_tool(tool_def.merges_pr)
                     if inspect.iscoroutinefunction(tool_def.implementation):
                         result = await tool_def.implementation(**parameters)
                     else:

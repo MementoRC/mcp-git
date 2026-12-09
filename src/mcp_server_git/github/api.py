@@ -24,6 +24,7 @@ from .release_assets import *  # noqa: F401,F403
 from .releases import *  # noqa: F401,F403
 from .repos import *  # noqa: F401,F403
 from .review_threads import *  # noqa: F401,F403
+from .rule_suites import *  # noqa: F401,F403
 from .scanning import *  # noqa: F401,F403
 from .security import *  # noqa: F401,F403
 from .workflow_actions import *  # noqa: F401,F403

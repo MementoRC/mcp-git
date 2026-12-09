@@ -284,6 +284,18 @@ GIT_COMMITTER_EMAIL=...
 
 **`owner_logins`** (under `[policy]`, for the actor guard): list **every owner-equivalent account** you control, for example `owner_logins = ["your-login"]`. The guard refuses (strict) or warns (non-strict) when a mapped identity's credential acts as one of them. It cannot discover other accounts you control, so an account missing from this list is not checked.
 
+**Oracle-gated repos: agents never merge.** On a gated repo every merge route is refused with `GATED_REPO_MERGE_REFUSED`, for every identity and regardless of `strict`: `github_merge_pr`, auto-merge, `PUT /repos/{o}/{r}/pulls/{n}/merge`, `POST /repos/{o}/{r}/merges`, the GraphQL mutations `mergePullRequest`, `enablePullRequestAutoMerge`, `enqueuePullRequest` and `mergeBranch`, and `gh pr merge` / `gh api` merge routes. The owner approves as code owner and merges by hand in the GitHub UI. Enforced at dispatch (the `merges_pr` registry tag) and again in the GitHub client and the `gh` runner. Merges on other repos are unchanged. A repo is gated when either holds:
+
+```toml
+[policy]
+gated_repos = ["owner/repo"]              # configured list (default: empty)
+gated_ruleset_names = ["oracle-ruleset"]  # default; an ACTIVE ruleset with one of these names gates the repo
+```
+
+The ruleset lookup (`GET /repos/{o}/{r}/rulesets`) is cached per repo for 5 minutes. If it fails (network, 403, bad response) the merge is **refused** (fail closed) and the failure is not cached. Both keys follow the file (mtime reload), like `owner_logins`; names compare case-insensitively.
+
+**Rule suites (read-only)**: `github_list_rule_suites` (filters `ref`, `time_period`, `actor_name`, `rule_suite_result`, `per_page`, `page`; client-side `after_sha`/`head_sha`, which scans up to 500 recent suites) and `github_get_rule_suite` (each rule's source, type, enforcement, result, details). Discover them with "rule suite", "ruleset insights", "bypass" or "merge audit" to audit bypasses and who merged what.
+
 **Adding an identity**: edit the TOML (or add an env file). The map reloads when the file's mtime changes; no restart needed. A missing map file means no identities (default behaviour).
 
 **Fail closed**: a mapped repo never silently runs as the owner. A missing or unreadable env file, an env file without `GITHUB_TOKEN`, or (for commits) a missing signing key or author name/email produces a tool error. An invalid map file (bad TOML, `env_file` not a string, `repos` not a list of strings) makes every identity lookup, and so every push, commit and repo-scoped API call, return a tool error until the file is fixed, because the server cannot tell which repos were meant to be mapped. Error messages name the problem, never secret values.
