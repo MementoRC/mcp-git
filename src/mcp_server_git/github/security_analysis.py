@@ -12,6 +12,7 @@ from typing import Any
 
 from mcp_server_git.github._payload import obj_of
 from mcp_server_git.github.check_markers import bool_marker, enabled_line
+from mcp_server_git.identity.refusal import IdentityRefused
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,8 @@ async def check_vulnerability_alerts(
                 f"⚠️ Vulnerability Alerts: Unable to determine (HTTP {response.status})"
             )
         return True
+    except IdentityRefused:
+        raise
     except Exception as e:
         logger.warning(f"Failed to check vulnerability alerts: {e}")
         output.append(f"⚠️ Vulnerability Alerts: Check failed ({e})")
@@ -65,6 +68,8 @@ async def check_automated_security_fixes(
             status += " (PAUSED)"
         output.append(f"{bool_marker(enabled)} Automated Security Fixes: {status}")
         return True
+    except IdentityRefused:
+        raise
     except Exception as e:
         logger.warning(f"Failed to check automated security fixes: {e}")
         output.append(f"⚠️ Automated Security Fixes: Check failed ({e})")
@@ -100,6 +105,8 @@ async def check_repo_security_settings(
                 f"\n⚠️ Repository Settings: Unable to fetch (HTTP {response.status})"
             )
         return True
+    except IdentityRefused:
+        raise
     except Exception as e:
         logger.warning(f"Failed to get repository settings: {e}")
         output.append(f"\n⚠️ Repository Settings: Check failed ({e})")

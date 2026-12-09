@@ -18,8 +18,24 @@ __all__ = [
     "OWNER_CREDENTIAL_REJECTED",
     "OWNER_OPERATION_REFUSED",
     "IdentityRefused",
+    "RefusalFailure",
     "unavailable",
 ]
+
+
+class RefusalFailure(ToolFailure):
+    """A ``ToolFailure`` that remembers its :class:`IdentityRefused`.
+
+    Nested tool calls that receive one re-raise ``refusal`` so the outer
+    ``@github_tool`` returns the typed refusal unchanged instead of text.
+    """
+
+    refusal: "IdentityRefused"
+
+    def __new__(cls, text: str, refusal: "IdentityRefused") -> "RefusalFailure":
+        obj = super().__new__(cls, text)
+        obj.refusal = refusal
+        return obj
 
 
 class IdentityRefused(Exception):
@@ -47,7 +63,7 @@ class IdentityRefused(Exception):
         return f"{' '.join(parts)}: {self.hint}"
 
     def as_failure(self) -> ToolFailure:
-        return ToolFailure(str(self))
+        return RefusalFailure(str(self), self)
 
 
 def unavailable(exc: Exception, target: str | None = None) -> IdentityRefused:

@@ -15,6 +15,7 @@ from typing import Any
 from ..text_limits import cap_characters
 from ..utils.tool_failure import fail
 from ._payload import obj_of
+from ._tool import github_tool
 from .client import github_client_context
 from .job_log_selection import LogSelectionError, resolve_window, select_log_text
 
@@ -146,6 +147,7 @@ def _format_file(
     return header + body
 
 
+@github_tool("getting content")
 async def github_get_content(
     repo_owner: str,
     repo_name: str,
@@ -222,11 +224,9 @@ async def github_get_content(
     except ConnectionError as conn_error:
         logger.error(f"Connection error getting content: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error getting content: {e}", exc_info=True)
-        return fail(f"❌ Error getting content: {str(e)}")
 
 
+@github_tool("resolving ref")
 async def github_resolve_ref(
     repo_owner: str,
     repo_name: str,
@@ -281,6 +281,3 @@ async def github_resolve_ref(
     except ConnectionError as conn_error:
         logger.error(f"Connection error resolving ref: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error resolving ref: {e}", exc_info=True)
-        return fail(f"❌ Error resolving ref: {str(e)}")

@@ -11,6 +11,7 @@ from typing import Any
 
 from mcp_server_git.utils.tool_failure import fail
 
+from ._tool import github_tool
 from .pr_threads import fetch_threads, run_mutation, threads_guarded
 
 __all__ = [
@@ -92,6 +93,7 @@ def _thread_state(thread: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+@github_tool("listing review threads")
 async def github_list_review_threads(
     repo_owner: str, repo_name: str, pr_number: int, unresolved_only: bool = False
 ) -> str:
@@ -112,6 +114,7 @@ async def github_list_review_threads(
     return await threads_guarded(op)
 
 
+@github_tool("replying to review thread")
 async def github_reply_review_thread(
     repo_owner: str, repo_name: str, thread_id: str, body: str
 ) -> str:
@@ -143,6 +146,7 @@ async def _set_resolved(client: Any, thread_id: str, mutation: str, key: str) ->
     return _dump(_thread_state(payload["thread"]))
 
 
+@github_tool("resolving review thread")
 async def github_resolve_review_thread(
     repo_owner: str, repo_name: str, thread_id: str
 ) -> str:
@@ -154,6 +158,7 @@ async def github_resolve_review_thread(
     )
 
 
+@github_tool("unresolving review thread")
 async def github_unresolve_review_thread(
     repo_owner: str, repo_name: str, thread_id: str
 ) -> str:

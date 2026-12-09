@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from mcp_server_git.github._failures import http_failure
+from mcp_server_git.github._tool import github_tool
 from mcp_server_git.github.check_markers import bool_marker
 from mcp_server_git.github.client import github_client_context
 from mcp_server_git.github.security_analysis import run_security_checks
@@ -13,6 +14,7 @@ from mcp_server_git.utils.tool_failure import fail
 logger = logging.getLogger(__name__)
 
 
+@github_tool("checking vulnerability alerts")
 async def github_get_vulnerability_alerts(
     repo_owner: str,
     repo_name: str,
@@ -41,13 +43,9 @@ async def github_get_vulnerability_alerts(
     except ConnectionError as conn_error:
         logger.error(f"Connection error checking vulnerability alerts: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error checking vulnerability alerts: {e}", exc_info=True
-        )
-        return fail(f"❌ Error checking vulnerability alerts: {str(e)}")
 
 
+@github_tool("enabling vulnerability alerts")
 async def github_enable_vulnerability_alerts(
     repo_owner: str,
     repo_name: str,
@@ -77,13 +75,9 @@ async def github_enable_vulnerability_alerts(
     except ConnectionError as conn_error:
         logger.error(f"Connection error enabling vulnerability alerts: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error enabling vulnerability alerts: {e}", exc_info=True
-        )
-        return fail(f"❌ Error enabling vulnerability alerts: {str(e)}")
 
 
+@github_tool("disabling vulnerability alerts")
 async def github_disable_vulnerability_alerts(
     repo_owner: str,
     repo_name: str,
@@ -113,13 +107,9 @@ async def github_disable_vulnerability_alerts(
     except ConnectionError as conn_error:
         logger.error(f"Connection error disabling vulnerability alerts: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error disabling vulnerability alerts: {e}", exc_info=True
-        )
-        return fail(f"❌ Error disabling vulnerability alerts: {str(e)}")
 
 
+@github_tool("checking required signatures")
 async def github_get_required_signatures(
     repo_owner: str,
     repo_name: str,
@@ -153,13 +143,9 @@ async def github_get_required_signatures(
     except ConnectionError as conn_error:
         logger.error(f"Connection error checking required signatures: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error checking required signatures: {e}", exc_info=True
-        )
-        return fail(f"❌ Error checking required signatures: {str(e)}")
 
 
+@github_tool("enabling required signatures")
 async def github_enable_required_signatures(
     repo_owner: str,
     repo_name: str,
@@ -190,13 +176,9 @@ async def github_enable_required_signatures(
     except ConnectionError as conn_error:
         logger.error(f"Connection error enabling required signatures: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error enabling required signatures: {e}", exc_info=True
-        )
-        return fail(f"❌ Error enabling required signatures: {str(e)}")
 
 
+@github_tool("disabling required signatures")
 async def github_disable_required_signatures(
     repo_owner: str,
     repo_name: str,
@@ -229,13 +211,9 @@ async def github_disable_required_signatures(
     except ConnectionError as conn_error:
         logger.error(f"Connection error disabling required signatures: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error disabling required signatures: {e}", exc_info=True
-        )
-        return fail(f"❌ Error disabling required signatures: {str(e)}")
 
 
+@github_tool("checking automated security fixes")
 async def github_get_automated_security_fixes(
     repo_owner: str,
     repo_name: str,
@@ -280,13 +258,9 @@ async def github_get_automated_security_fixes(
             f"Connection error checking automated security fixes: {conn_error}"
         )
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error checking automated security fixes: {e}", exc_info=True
-        )
-        return fail(f"❌ Error checking automated security fixes: {str(e)}")
 
 
+@github_tool("enabling automated security fixes")
 async def github_enable_automated_security_fixes(
     repo_owner: str,
     repo_name: str,
@@ -318,13 +292,9 @@ async def github_enable_automated_security_fixes(
             f"Connection error enabling automated security fixes: {conn_error}"
         )
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error enabling automated security fixes: {e}", exc_info=True
-        )
-        return fail(f"❌ Error enabling automated security fixes: {str(e)}")
 
 
+@github_tool("disabling automated security fixes")
 async def github_disable_automated_security_fixes(
     repo_owner: str,
     repo_name: str,
@@ -356,13 +326,9 @@ async def github_disable_automated_security_fixes(
             f"Connection error disabling automated security fixes: {conn_error}"
         )
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error disabling automated security fixes: {e}", exc_info=True
-        )
-        return fail(f"❌ Error disabling automated security fixes: {str(e)}")
 
 
+@github_tool("getting security analysis")
 async def github_get_security_analysis(
     repo_owner: str,
     repo_name: str,
@@ -398,6 +364,3 @@ async def github_get_security_analysis(
     except ConnectionError as conn_error:
         logger.error(f"Connection error getting security analysis: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error getting security analysis: {e}", exc_info=True)
-        return fail(f"❌ Error getting security analysis: {str(e)}")

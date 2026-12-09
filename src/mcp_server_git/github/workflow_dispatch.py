@@ -16,6 +16,7 @@ from urllib.parse import quote
 
 from mcp_server_git.utils.tool_failure import ToolFailure, fail
 
+from ._tool import github_tool
 from .workflow_actions import (
     get_json,
     run_guarded,
@@ -164,6 +165,7 @@ async def _dispatch_op(
     return f"{headline}\n{run_summary_lines(run)}"
 
 
+@github_tool("dispatching workflow")
 async def github_dispatch_workflow(
     repo_owner: str,
     repo_name: str,

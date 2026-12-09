@@ -10,6 +10,7 @@ from mcp_server_git.github._issue_format import (
     format_issue_list,
 )
 from mcp_server_git.github._paging import clamp_paging, invalid_choice
+from mcp_server_git.github._tool import github_tool
 from mcp_server_git.github._update_fields import first_required_error
 from mcp_server_git.github.client import github_client_context
 from mcp_server_git.utils.tool_failure import fail
@@ -90,6 +91,7 @@ def _update_payload(
     return payload
 
 
+@github_tool("creating issue")
 async def github_create_issue(
     repo_owner: str,
     repo_name: str,
@@ -134,11 +136,9 @@ async def github_create_issue(
     except ConnectionError as conn_error:
         logger.error(f"Connection error creating issue: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error creating issue: {e}", exc_info=True)
-        return fail(f"❌ Error creating issue: {str(e)}")
 
 
+@github_tool("listing issues")
 async def github_list_issues(
     repo_owner: str,
     repo_name: str,
@@ -205,11 +205,9 @@ async def github_list_issues(
     except ConnectionError as conn_error:
         logger.error(f"Connection error listing issues: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error listing issues: {e}", exc_info=True)
-        return fail(f"❌ Error listing issues: {str(e)}")
 
 
+@github_tool("getting issue")
 async def github_get_issue(
     repo_owner: str,
     repo_name: str,
@@ -262,11 +260,9 @@ async def github_get_issue(
     except ConnectionError as conn_error:
         logger.error(f"Connection error getting issue: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error getting issue: {e}", exc_info=True)
-        return fail(f"❌ Error getting issue: {str(e)}")
 
 
+@github_tool("updating issue")
 async def github_update_issue(
     repo_owner: str,
     repo_name: str,
@@ -319,11 +315,6 @@ async def github_update_issue(
     except ConnectionError as conn_error:
         logger.error(f"Connection error updating issue: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error updating issue #{issue_number}: {e}", exc_info=True
-        )
-        return fail(f"❌ Error updating issue: {str(e)}")
 
 
 from .issue_search import *  # noqa: F401,F403

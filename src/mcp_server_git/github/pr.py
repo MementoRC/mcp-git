@@ -5,10 +5,12 @@ from __future__ import annotations
 import logging
 
 from mcp_server_git.github._payload import login_of, obj_of
+from mcp_server_git.github._tool import github_tool
 from mcp_server_git.github.check_markers import check_marker
 from mcp_server_git.github.client import github_client_context
 from mcp_server_git.github.patches import PatchMemoryManager
 
+from ..identity.refusal import IdentityRefused
 from ..utils.tool_failure import ToolFailure, fail
 from ._pr_format import (
     annotation_lines,
@@ -53,6 +55,8 @@ async def _fetch_annotation_lines(
         logger.warning(
             f"Failed to get annotations for run {run.get('id')}: {annotation_error}"
         )
+    except IdentityRefused:
+        raise
     except Exception as annotation_error:
         # Annotations might not be available - log but continue
         logger.debug(
@@ -61,6 +65,7 @@ async def _fetch_annotation_lines(
     return []
 
 
+@github_tool("getting PR checks")
 async def github_get_pr_checks(
     repo_owner: str,
     repo_name: str,
@@ -113,15 +118,9 @@ async def github_get_pr_checks(
         # Handle network connectivity issues
         logger.error(f"Connection error getting PR checks: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        # Log unexpected errors with full context for debugging
-        logger.error(
-            f"Unexpected error getting PR checks for PR #{pr_number}: {e}",
-            exc_info=True,
-        )
-        return fail(f"❌ Error getting PR checks: {str(e)}")
 
 
+@github_tool("getting failing jobs")
 async def github_get_failing_jobs(
     repo_owner: str,
     repo_name: str,
@@ -180,12 +179,6 @@ async def github_get_failing_jobs(
     except ConnectionError as conn_error:
         logger.error(f"Connection error getting failing jobs: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error getting failing jobs for PR #{pr_number}: {e}",
-            exc_info=True,
-        )
-        return fail(f"❌ Error getting failing jobs: {str(e)}")
 
 
 async def _fetch_section(
@@ -202,6 +195,7 @@ async def _fetch_section(
         return [f"\n⚠️ Could not retrieve {label} information"]
 
 
+@github_tool("getting PR details")
 async def github_get_pr_details(
     repo_owner: str,
     repo_name: str,
@@ -245,14 +239,9 @@ async def github_get_pr_details(
     except ConnectionError as conn_error:
         logger.error(f"Connection error getting PR details: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error getting PR details for PR #{pr_number}: {e}",
-            exc_info=True,
-        )
-        return fail(f"❌ Error getting PR details: {str(e)}")
 
 
+@github_tool("listing pull requests")
 async def github_list_pull_requests(
     repo_owner: str,
     repo_name: str,
@@ -337,14 +326,9 @@ async def github_list_pull_requests(
     except ConnectionError as conn_error:
         logger.error(f"Connection error listing pull requests: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error listing pull requests for {repo_owner}/{repo_name}: {e}",
-            exc_info=True,
-        )
-        return fail(f"❌ Error listing pull requests: {str(e)}")
 
 
+@github_tool("getting PR status")
 async def github_get_pr_status(repo_owner: str, repo_name: str, pr_number: int) -> str:
     """Get the status and check runs for a pull request"""
     try:
@@ -392,14 +376,9 @@ async def github_get_pr_status(repo_owner: str, repo_name: str, pr_number: int) 
     except ConnectionError as conn_error:
         logger.error(f"Connection error getting PR status: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error getting PR status for PR #{pr_number}: {e}",
-            exc_info=True,
-        )
-        return fail(f"❌ Error getting PR status: {str(e)}")
 
 
+@github_tool("getting PR files")
 async def github_get_pr_files(
     repo_owner: str,
     repo_name: str,
@@ -483,8 +462,3 @@ async def github_get_pr_files(
     except ConnectionError as conn_error:
         logger.error(f"Connection error getting PR files: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error getting PR files for PR #{pr_number}: {e}", exc_info=True
-        )
-        return fail(f"❌ Error getting PR files: {str(e)}")

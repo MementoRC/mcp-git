@@ -8,6 +8,7 @@ import logging
 import time
 from datetime import datetime
 
+from mcp_server_git.github._tool import github_tool
 from mcp_server_git.github.client import github_client_context
 from mcp_server_git.github.job_log_selection import (
     LogSelectionError,
@@ -161,6 +162,7 @@ async def _completed_json(
     return json.dumps(result, indent=2)
 
 
+@github_tool("awaiting workflow completion")
 async def github_await_workflow_completion(
     repo_owner: str,
     repo_name: str,
@@ -271,13 +273,9 @@ async def github_await_workflow_completion(
     except ConnectionError as conn_error:
         logger.error(f"Connection error awaiting workflow completion: {conn_error}")
         return f"Network connection failed: {str(conn_error)}"
-    except Exception as e:
-        logger.error(
-            f"Unexpected error awaiting workflow completion: {e}", exc_info=True
-        )
-        return f"Error awaiting workflow completion: {str(e)}"
 
 
+@github_tool("getting job logs")
 async def github_get_job_logs(
     repo_owner: str,
     repo_name: str,
@@ -425,9 +423,6 @@ async def github_get_job_logs(
     except ConnectionError as conn_error:
         logger.error(f"Connection error getting job logs: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error getting job logs: {e}", exc_info=True)
-        return fail(f"❌ Error getting job logs: {str(e)}")
 
 
 def _selected_log_response(output: list[str], logs_text: str, **selection) -> str:

@@ -7,6 +7,7 @@ from typing import Any
 
 from mcp_server_git.github import _release_format as _fmt
 from mcp_server_git.github._paging import clamp_paging
+from mcp_server_git.github._tool import github_tool
 from mcp_server_git.github._update_fields import first_required_error
 from mcp_server_git.github.client import github_client_context
 from mcp_server_git.utils.tool_failure import fail
@@ -62,6 +63,7 @@ def _create_success(
     return f"✅ Release {tag_name} created successfully{status_str}\n🔗 URL: {release_url}\n📋 Release ID: {release_id}"
 
 
+@github_tool("creating release")
 async def github_create_release(
     repo_owner: str,
     repo_name: str,
@@ -118,9 +120,6 @@ async def github_create_release(
     except ConnectionError as conn_error:
         logger.error(f"Connection error creating release: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error creating release: {e}", exc_info=True)
-        return fail(f"❌ Error creating release: {str(e)}")
 
 
 def _identifier_error(release_id: int | None, tag: str | None) -> str | None:
@@ -139,6 +138,7 @@ def _release_endpoint(
     return f"/repos/{repo_owner}/{repo_name}/releases/tags/{tag}"
 
 
+@github_tool("getting release")
 async def github_get_release(
     repo_owner: str,
     repo_name: str,
@@ -188,11 +188,9 @@ async def github_get_release(
     except ConnectionError as conn_error:
         logger.error(f"Connection error getting release: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error getting release: {e}", exc_info=True)
-        return fail(f"❌ Error getting release: {str(e)}")
 
 
+@github_tool("listing releases")
 async def github_list_releases(
     repo_owner: str,
     repo_name: str,
@@ -240,9 +238,6 @@ async def github_list_releases(
     except ConnectionError as conn_error:
         logger.error(f"Connection error listing releases: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error listing releases: {e}", exc_info=True)
-        return fail(f"❌ Error listing releases: {str(e)}")
 
 
 def _update_payload(
@@ -265,6 +260,7 @@ def _update_payload(
     return {key: value for key, value in fields.items() if value is not None}
 
 
+@github_tool("updating release")
 async def github_update_release(
     repo_owner: str,
     repo_name: str,
@@ -336,11 +332,9 @@ async def github_update_release(
     except ConnectionError as conn_error:
         logger.error(f"Connection error updating release: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error updating release: {e}", exc_info=True)
-        return fail(f"❌ Error updating release: {str(e)}")
 
 
+@github_tool("deleting release")
 async def github_delete_release(
     repo_owner: str,
     repo_name: str,
@@ -379,9 +373,6 @@ async def github_delete_release(
     except ConnectionError as conn_error:
         logger.error(f"Connection error deleting release: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error deleting release: {e}", exc_info=True)
-        return fail(f"❌ Error deleting release: {str(e)}")
 
 
 from .release_assets import *  # noqa: F401,F403

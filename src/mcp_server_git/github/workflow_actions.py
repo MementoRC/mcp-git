@@ -16,9 +16,11 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from mcp_server_git.github.client import github_client_context
+from mcp_server_git.identity.refusal import IdentityRefused
 from mcp_server_git.utils.tool_failure import ToolFailure, fail
 
 from ._failures import http_failure
+from ._tool import github_tool
 
 logger = logging.getLogger(__name__)
 
@@ -47,9 +49,6 @@ async def run_guarded(op: Callable[[Any], Awaitable[str]]) -> str:
     except ConnectionError as conn_error:
         logger.error(f"Connection error in workflow action: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error in workflow action: {e}", exc_info=True)
-        return fail(f"❌ Error: {str(e)}")
 
 
 async def status_failure(
@@ -105,6 +104,8 @@ async def get_json(client: Any, endpoint: str) -> dict | None:
     try:
         response = await client.get(endpoint)
         return await response.json() if response.status == 200 else None
+    except IdentityRefused:
+        raise
     except Exception as e:
         logger.warning(f"Follow-up GET {endpoint} failed: {e}")
         return None
@@ -269,6 +270,7 @@ async def rerequest_check_op(
     return f"✅ Requested {action}\n{summary}"
 
 
+@github_tool("cancelling workflow run")
 async def github_cancel_workflow_run(
     repo_owner: str, repo_name: str, run_id: int
 ) -> str:
@@ -278,6 +280,7 @@ async def github_cancel_workflow_run(
     )
 
 
+@github_tool("force-cancelling workflow run")
 async def github_force_cancel_workflow_run(
     repo_owner: str, repo_name: str, run_id: int
 ) -> str:
@@ -287,6 +290,7 @@ async def github_force_cancel_workflow_run(
     )
 
 
+@github_tool("rerunning workflow run")
 async def github_rerun_workflow_run(
     repo_owner: str,
     repo_name: str,
@@ -302,6 +306,7 @@ async def github_rerun_workflow_run(
     )
 
 
+@github_tool("rerunning failed jobs")
 async def github_rerun_failed_jobs(
     repo_owner: str,
     repo_name: str,
@@ -314,6 +319,7 @@ async def github_rerun_failed_jobs(
     )
 
 
+@github_tool("rerunning job")
 async def github_rerun_job(
     repo_owner: str,
     repo_name: str,
@@ -328,6 +334,7 @@ async def github_rerun_job(
     )
 
 
+@github_tool("rerequesting check run")
 async def github_rerequest_check_run(
     repo_owner: str, repo_name: str, check_run_id: int
 ) -> str:

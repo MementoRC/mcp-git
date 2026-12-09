@@ -29,6 +29,10 @@ from .credential_wire import ENV_NONCE, ENV_SOCKET, MAX_LINE_BYTES
 from .refusal import IdentityRefused
 
 logger = logging.getLogger(__name__)
+# The servers default to WARNING (no -v), which would hide the one INFO line per
+# served grant that shows the helper was used. Records still propagate to the
+# root stderr handler (and so the journal); the root level is left alone.
+logger.setLevel(logging.INFO)
 
 __all__ = ["CredentialServer", "credential_grant", "shared_server"]
 
@@ -80,8 +84,14 @@ class CredentialServer:
         resolver = self._resolver or broker.resolve
         return await resolver(target)
 
-    async def answer(self, request: object) -> dict[str, object]:
-        """Reply for one helper request (no I/O: unit-testable directly)."""
+    async def answer(
+        self, request: object, served: list[str] | None = None
+    ) -> dict[str, object]:
+        """Reply for one helper request (no I/O: unit-testable directly).
+
+        On a grant, the INFO line is appended to *served* (never logged here):
+        the caller logs it once the reply has actually been delivered.
+        """
         if not isinstance(request, dict):
             return _deny("malformed request")
         grant = self.registry.lookup(_text(request, "nonce"))
@@ -105,6 +115,11 @@ class CredentialServer:
             return _deny("grant revoked while the broker was resolving")
         if credential.identity != grant.identity:
             return _deny("identity changed since the call started")
+        if served is not None:
+            served.append(
+                f"credential grant served identity={credential.identity} "
+                f"target={target} host={_text(request, 'host')}"
+            )
         return {"ok": True, "password": credential.token}
 
     async def _handle(
@@ -116,9 +131,12 @@ class CredentialServer:
                 request = json.loads(line)
             except ValueError:
                 request = None
-            reply = await self.answer(request)
+            served: list[str] = []
+            reply = await self.answer(request, served)
             writer.write(json.dumps(reply).encode("utf-8") + b"\n")
             await writer.drain()
+            for line in served:  # delivered: only now is the grant "served"
+                logger.info("%s", line)
         except (OSError, TimeoutError, ValueError):
             pass
         finally:

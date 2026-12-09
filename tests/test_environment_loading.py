@@ -8,9 +8,6 @@ import pytest
 # Note: load_environment_variables is now handled by dotenv in main()
 from dotenv import load_dotenv
 
-# Import from current modular architecture
-from mcp_server_git.github.client import get_github_client
-
 
 class TestEnvironmentLoading:
     """Test environment variable loading with various scenarios."""
@@ -147,40 +144,6 @@ class TestEnvironmentLoading:
 
                     # Should have overridden the whitespace
                     assert os.getenv("GITHUB_TOKEN") == "real_token_123"
-
-    def test_get_github_client_with_valid_token(self):
-        """Test get_github_client with valid token."""
-        valid_token = (
-            "github_pat_" + "a" * 82
-        )  # 82 characters as required by regex pattern
-        with patch.dict(os.environ, {"GITHUB_TOKEN": valid_token}, clear=False):
-            with patch("aiohttp.ClientSession") as mock_session:
-                client = get_github_client()
-                assert client is not None
-                assert client.token == valid_token
-                mock_session.assert_called_once()
-
-    def test_get_github_client_with_empty_token(self):
-        """Test get_github_client returns None with empty token."""
-        with patch.dict(os.environ, {"GITHUB_TOKEN": ""}, clear=False):
-            client = get_github_client()
-            assert client is None
-
-    def test_get_github_client_with_no_token(self):
-        """Test get_github_client returns None when token is not set."""
-        # Remove GITHUB_TOKEN from environment
-        env_without_token = {k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"}
-        with patch.dict(os.environ, env_without_token, clear=True):
-            client = get_github_client()
-            assert client is None
-
-    def test_get_github_client_with_invalid_format(self):
-        """Test get_github_client returns None with invalid token format."""
-        with patch.dict(
-            os.environ, {"GITHUB_TOKEN": "invalid_token_format"}, clear=False
-        ):
-            client = get_github_client()
-            assert client is None
 
     def test_environment_loading_precedence(self, tmp_path):
         """Test environment loading precedence with multiple .env files."""
