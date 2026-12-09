@@ -112,6 +112,38 @@ async def test_github_list_rule_suites_returns_failure_when_sha_aliases_disagree
     assert isinstance(result, ToolFailure)
 
 
+async def test_github_list_rule_suites_returns_failure_when_sha_filtered_body_is_not_list(
+    monkeypatch,
+):
+    async with serve_fake_api(monkeypatch) as fake:
+        fake.responses[LIST_PATH] = (200, {"message": "odd"})
+        result = await github_list_rule_suites(**REPO, after_sha="c9d8e7")
+    assert isinstance(result, ToolFailure)
+    assert "not a list" in result
+
+
+async def test_github_list_rule_suites_scans_every_page_when_a_page_has_a_match(
+    monkeypatch,
+):
+    full_page = [SUITES[1]] + [{**SUITES[0], "id": 100 + i} for i in range(99)]
+    async with serve_fake_api(monkeypatch) as fake:
+        fake.responses[LIST_PATH] = (200, full_page)
+        result = await github_list_rule_suites(**REPO, after_sha="c9d8e7")
+    assert result.splitlines()[0] == "5 rule suites for acme/widget"
+    assert fake.count(LIST_PATH) == 5
+
+
+async def test_github_list_rule_suites_uses_longer_sha_when_aliases_nest(monkeypatch):
+    other = {**SUITES[1], "id": 13, "after_sha": "c9d8e7ffff" + "0" * 30}
+    async with serve_fake_api(monkeypatch) as fake:
+        fake.responses[LIST_PATH] = (200, [SUITES[1], other])
+        result = await github_list_rule_suites(
+            **REPO, after_sha="c9d8", head_sha="c9d8e7f6a5"
+        )
+    assert result.splitlines()[0] == "1 rule suites for acme/widget"
+    assert "12 owner" in result
+
+
 async def test_github_list_rule_suites_returns_failure_when_api_denies(monkeypatch):
     async with serve_fake_api(monkeypatch) as fake:
         fake.responses[LIST_PATH] = (403, {"message": "Forbidden"})

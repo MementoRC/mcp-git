@@ -43,16 +43,10 @@ def _rule_line(rule: dict[str, Any]) -> str:
 
 
 def _wanted_sha(after_sha: str | None, head_sha: str | None) -> str | ToolFailure:
-    if (
-        after_sha
-        and head_sha
-        and not (
-            after_sha.lower().startswith(head_sha.lower())
-            or head_sha.lower().startswith(after_sha.lower())
-        )
-    ):
+    after, head = (after_sha or "").lower(), (head_sha or "").lower()
+    if after and head and not (after.startswith(head) or head.startswith(after)):
         return fail("❌ after_sha and head_sha are aliases; pass one of them")
-    return (after_sha or head_sha or "").lower()
+    return max(after, head, key=len)
 
 
 def _params(**filters: Any) -> dict[str, Any]:
@@ -69,7 +63,7 @@ async def _page(client: Any, endpoint: str, params: dict[str, Any], what: str) -
 async def _scan(
     client: Any, endpoint: str, params: dict[str, Any], sha: str
 ) -> list[dict[str, Any]] | ToolFailure:
-    """Pages until a suite matches *sha* (or the scan limit is reached)."""
+    """Every suite matching *sha* in the first SCAN_PAGES pages."""
     found: list[dict[str, Any]] = []
     for page in range(1, SCAN_PAGES + 1):
         batch = await _page(
@@ -80,11 +74,15 @@ async def _scan(
         )
         if isinstance(batch, ToolFailure):
             return batch
-        suites = batch if isinstance(batch, list) else []
+        if not isinstance(batch, list):
+            return fail(f"❌ Unexpected response from {endpoint}: not a list")
         found += [
-            s for s in suites if str(s.get("after_sha", "")).lower().startswith(sha)
+            s
+            for s in batch
+            if isinstance(s, dict)
+            and str(s.get("after_sha", "")).lower().startswith(sha)
         ]
-        if found or len(suites) < SCAN_PER_PAGE:
+        if len(batch) < SCAN_PER_PAGE:
             break
     return found
 

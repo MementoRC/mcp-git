@@ -13,7 +13,7 @@ import tempfile
 
 from ..identity.broker import resolve
 from ..identity.env_policy import SERVER_SCRUB, build_child_env
-from ..identity.merge_gate import refuse_gh_merge
+from ..identity.merge_gate import refuse_gh_merge, refuse_gh_merge_configured
 from ..identity.policy import is_strict
 from ..identity.refusal import NO_AGENT_IDENTITY, IdentityRefused
 from ..identity.resolve import slug_from_url
@@ -73,6 +73,7 @@ async def _run_gh_command(args: list[str], cwd: str) -> tuple[str, str, int]:
         IdentityRefused: no usable identity (strict mode), or a merge on an
             oracle-gated repo -- before any spawn.
     """
+    refuse_gh_merge_configured(args, _target_for(cwd))
     token = await _gh_token(cwd)
     await refuse_gh_merge(args, _target_for(cwd), token)
     try:

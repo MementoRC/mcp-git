@@ -159,7 +159,7 @@ async def test_github_merge_pr_looks_up_again_when_cache_entry_expired(
     async with serve_fake_api(monkeypatch) as fake:
         _serve_merge(fake, (200, []))
         await github_merge_pr(**REPO, pr_number=3)
-        merge_gate._cache["acme/widget"] = (time.monotonic() - 1, False)
+        merge_gate._cache["acme/widget"] = (time.monotonic() - 1, frozenset(), 0)
         fake.responses[RULESETS] = (200, [ORACLE])
         result = await github_merge_pr(**REPO, pr_number=3)
     assert isinstance(result, ToolFailure)

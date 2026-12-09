@@ -16,7 +16,14 @@ from .config import IdentityError, config_path
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["Policy", "current_policy", "init_policy", "is_strict", "reset_policy"]
+__all__ = [
+    "Policy",
+    "current_policy",
+    "gate_policy",
+    "init_policy",
+    "is_strict",
+    "reset_policy",
+]
 
 
 DEFAULT_GATED_RULESETS = ("oracle-ruleset",)
@@ -87,13 +94,24 @@ def init_policy() -> Policy:
 
 
 def current_policy() -> Policy:
+    """The live policy; an invalid reload falls back to the startup copy."""
+    try:
+        return gate_policy()
+    except IdentityError as exc:
+        logger.warning("Ignoring invalid identity policy on reload: %s", exc)
+        return init_policy()
+
+
+def gate_policy() -> Policy:
+    """The live policy for merge-gate decisions.
+
+    Raises:
+        IdentityError: the file is currently invalid. The gate must fail closed
+            rather than use the startup copy, which may lack newer gates.
+    """
     startup = init_policy()
     with _lock:
-        try:
-            key, fresh = _load()
-        except IdentityError as exc:
-            logger.warning("Ignoring invalid identity policy on reload: %s", exc)
-            return startup
+        key, fresh = _load()
         if fresh.strict != startup.strict and key not in _warned:
             _warned.add(key)
             logger.warning(
