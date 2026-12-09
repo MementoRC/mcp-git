@@ -5,6 +5,7 @@ import re
 import subprocess
 
 from ..identity import IdentityError, RepoIdentity, identity_for_repo
+from ..identity.env_policy import build_child_env
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
 from ._commit_options import commit_option_args
@@ -127,6 +128,7 @@ def _commit_success_message(
         cwd=repo.working_dir,
         capture_output=True,
         text=True,
+        env=build_child_env(signing=True),
     )
     commit_hash = (
         hash_result.stdout.strip()[:8] if hash_result.returncode == 0 else "unknown"

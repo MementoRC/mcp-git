@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 
+from mcp_server_git.github._tool import github_tool
 from mcp_server_git.github.client import github_client_context
 from mcp_server_git.github.diff_sections import (
     DiffSection,
@@ -192,6 +193,7 @@ def _render_selection(
     return "\n".join(output)
 
 
+@github_tool("getting PR diff")
 async def github_get_pr_diff(
     repo_owner: str,
     repo_name: str,
@@ -299,6 +301,3 @@ async def github_get_pr_diff(
     except ConnectionError as conn_error:
         logger.error(f"Connection error getting PR diff: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error getting PR diff: {e}", exc_info=True)
-        return fail(f"❌ Error getting PR diff: {str(e)}")

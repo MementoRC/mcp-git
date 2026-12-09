@@ -9,6 +9,7 @@ from typing import Any
 
 from mcp_server_git.github import _release_format as _fmt
 from mcp_server_git.github._paging import clamp_paging
+from mcp_server_git.github._tool import github_tool
 from mcp_server_git.github.client import github_client_context
 from mcp_server_git.utils.tool_failure import fail
 
@@ -70,6 +71,7 @@ async def _upload_error(response: Any) -> str | None:
     return None
 
 
+@github_tool("uploading asset")
 async def github_upload_release_asset(
     repo_owner: str,
     repo_name: str,
@@ -138,11 +140,9 @@ async def github_upload_release_asset(
     except ConnectionError as conn_error:
         logger.error(f"Connection error uploading asset: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error uploading asset: {e}", exc_info=True)
-        return fail(f"❌ Error uploading asset: {str(e)}")
 
 
+@github_tool("listing assets")
 async def github_list_release_assets(
     repo_owner: str,
     repo_name: str,
@@ -196,11 +196,9 @@ async def github_list_release_assets(
     except ConnectionError as conn_error:
         logger.error(f"Connection error listing assets: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error listing assets: {e}", exc_info=True)
-        return fail(f"❌ Error listing assets: {str(e)}")
 
 
+@github_tool("deleting asset")
 async def github_delete_release_asset(
     repo_owner: str,
     repo_name: str,
@@ -239,6 +237,3 @@ async def github_delete_release_asset(
     except ConnectionError as conn_error:
         logger.error(f"Connection error deleting asset: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error deleting asset: {e}", exc_info=True)
-        return fail(f"❌ Error deleting asset: {str(e)}")

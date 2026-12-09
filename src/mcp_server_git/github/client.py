@@ -1,7 +1,6 @@
 """GitHub API client and authentication"""
 
 import logging
-import os
 import re
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -9,7 +8,13 @@ from typing import Any
 
 import aiohttp
 
-from ..identity import current_identity
+from ..identity import current_target
+from ..identity.app_api import api_base_url
+from ..identity.app_tokens import evict_token
+from ..identity.broker import LEGACY_IDENTITY, resolve
+from ..identity.credential import fingerprint_of
+from ..identity.owner_ops import check_graphql, check_rest
+from ..identity.refusal import IDENTITY_UNAVAILABLE, IdentityRefused
 from .graphql_errors import summarize_graphql_errors
 
 logger = logging.getLogger(__name__)
@@ -72,60 +77,54 @@ class GitHubClient:
 
         ``api_version`` sets X-GitHub-Api-Version for this request only.
         """
-        url = f"{self.base_url}/{endpoint.lstrip('/')}"
-        headers = {
-            "Authorization": f"Bearer {self.token}",
-            "Accept": accept,
-            "User-Agent": "MCP-Git-Server/1.1.0",
-        }
+        headers = {"Accept": accept}
         if api_version:
             headers["X-GitHub-Api-Version"] = api_version
+        return await self._request("GET", endpoint, headers, **kwargs)
 
-        return await self.session.get(url, headers=headers, **kwargs)
+    async def _request(
+        self, method: str, endpoint: str, headers: dict[str, str], **kwargs
+    ) -> aiohttp.ClientResponse:
+        """Send one request: owner-only backstop first, App-token 401 eviction after."""
+        check_rest(method, endpoint)
+        url = f"{self.base_url}/{endpoint.lstrip('/')}"
+        full = {
+            "Authorization": f"Bearer {self.token}",
+            "User-Agent": "MCP-Git-Server/1.1.0",
+            **headers,
+        }
+        send = getattr(self.session, method.lower())
+        response = await send(url, headers=full, **kwargs)
+        self._note_status(response.status)
+        return response
+
+    def _note_status(self, status: int) -> None:
+        """A 401 means the token is dead: drop it from the App token cache."""
+        if status == 401 and evict_token(fingerprint_of(self.token)):
+            logger.warning("GitHub rejected an App token (401); evicted for re-mint")
+
+    async def _rest(
+        self, method: str, endpoint: str, **kwargs
+    ) -> aiohttp.ClientResponse:
+        return await self._request(
+            method, endpoint, {"Accept": "application/vnd.github.v3+json"}, **kwargs
+        )
 
     async def post(self, endpoint: str, **kwargs) -> aiohttp.ClientResponse:
         """Make POST request to GitHub API"""
-        url = f"{self.base_url}/{endpoint.lstrip('/')}"
-        headers = {
-            "Authorization": f"Bearer {self.token}",
-            "Accept": "application/vnd.github.v3+json",
-            "User-Agent": "MCP-Git-Server/1.1.0",
-        }
-
-        return await self.session.post(url, headers=headers, **kwargs)
+        return await self._rest("POST", endpoint, **kwargs)
 
     async def patch(self, endpoint: str, **kwargs) -> aiohttp.ClientResponse:
         """Make PATCH request to GitHub API"""
-        url = f"{self.base_url}/{endpoint.lstrip('/')}"
-        headers = {
-            "Authorization": f"Bearer {self.token}",
-            "Accept": "application/vnd.github.v3+json",
-            "User-Agent": "MCP-Git-Server/1.1.0",
-        }
-
-        return await self.session.patch(url, headers=headers, **kwargs)
+        return await self._rest("PATCH", endpoint, **kwargs)
 
     async def put(self, endpoint: str, **kwargs) -> aiohttp.ClientResponse:
         """Make PUT request to GitHub API"""
-        url = f"{self.base_url}/{endpoint.lstrip('/')}"
-        headers = {
-            "Authorization": f"Bearer {self.token}",
-            "Accept": "application/vnd.github.v3+json",
-            "User-Agent": "MCP-Git-Server/1.1.0",
-        }
-
-        return await self.session.put(url, headers=headers, **kwargs)
+        return await self._rest("PUT", endpoint, **kwargs)
 
     async def delete(self, endpoint: str, **kwargs) -> aiohttp.ClientResponse:
         """Make DELETE request to GitHub API"""
-        url = f"{self.base_url}/{endpoint.lstrip('/')}"
-        headers = {
-            "Authorization": f"Bearer {self.token}",
-            "Accept": "application/vnd.github.v3+json",
-            "User-Agent": "MCP-Git-Server/1.1.0",
-        }
-
-        return await self.session.delete(url, headers=headers, **kwargs)
+        return await self._rest("DELETE", endpoint, **kwargs)
 
     async def graphql(
         self, query: str, variables: dict[str, Any] | None = None
@@ -140,17 +139,12 @@ class GitHubClient:
 
         Returns the ``data`` object of a successful response.
         """
-        url = f"{self.base_url}/graphql"
-        headers = {
-            "Authorization": f"Bearer {self.token}",
-            "Accept": "application/vnd.github.v3+json",
-            "User-Agent": "MCP-Git-Server/1.1.0",
-        }
+        check_graphql(query)
         payload: dict[str, Any] = {"query": query}
         if variables is not None:
             payload["variables"] = variables
 
-        response = await self.session.post(url, headers=headers, json=payload)
+        response = await self._rest("POST", "graphql", json=payload)
         if response.status != 200:
             error_text = await response.text()
             raise GraphQLError([{"message": f"HTTP {response.status}: {error_text}"}])
@@ -163,47 +157,35 @@ class GitHubClient:
         return result.get("data", {})
 
 
-def get_github_client() -> GitHubClient | None:
-    """Get GitHub client with the active identity's token, else GITHUB_TOKEN.
-
-    The identity is set by the tool dispatcher for mapped repos (#340).
-    Assumes environment variables have already been loaded by the server.
-    """
-    identity = current_identity.get()
-    if identity is not None and identity.token:
-        logger.info("GitHub API client using identity %s", identity.name)
-        token = identity.token
-    else:
-        token = os.getenv("GITHUB_TOKEN")
-    logger.debug(f"🔑 GITHUB_TOKEN check: {'Found' if token else 'Not found'}")
-
-    if not token:
-        logger.error(
-            "🔍 No GitHub token found in environment (GITHUB_TOKEN). "
-            "Ensure environment variables are loaded before calling this function."
-        )
-        logger.debug(
-            f"📋 Available env vars starting with 'GITHUB': {[k for k in os.environ.keys() if k.startswith('GITHUB')]}"
-        )
-        return None
-
+def _client_for(token: str) -> GitHubClient | None:
+    """Client for *token*, or None when its format is invalid."""
     if not GitHubClient._is_valid_github_token(token):
-        logger.warning("⚠️ GITHUB_TOKEN appears to be invalid format")
+        logger.warning("⚠️ GitHub token appears to be invalid format")
         return None
-
-    logger.debug("✅ GitHub token found and validated")
-
     # Create aiohttp session (caller is responsible for closing)
-    session = aiohttp.ClientSession()
-    return GitHubClient(token=token, session=session)
+    return GitHubClient(
+        token=token, session=aiohttp.ClientSession(), base_url=api_base_url()
+    )
 
 
 @asynccontextmanager
 async def github_client_context():
-    """Async context manager for GitHub client with guaranteed resource cleanup."""
+    """Async context manager for GitHub client with guaranteed resource cleanup.
+
+    The token comes from ``identity.broker.resolve`` for the current call's
+    target; a refusal propagates as :class:`IdentityRefused`.
+    """
     client = None
     try:
-        client = get_github_client()
+        credential = await resolve(current_target.get())
+        client = _client_for(credential.token)
+        if not client and credential.identity != LEGACY_IDENTITY:
+            raise IdentityRefused(
+                IDENTITY_UNAVAILABLE,
+                current_target.get(),
+                credential.identity,
+                "Token has an unsupported format. Fix the identity env file.",
+            )
         if not client:
             raise ValueError(
                 "GitHub token not configured. Set GITHUB_TOKEN environment variable."

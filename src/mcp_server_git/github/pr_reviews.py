@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from mcp_server_git.github._tool import github_tool
 from mcp_server_git.github.client import github_client_context
 
 from ..utils.tool_failure import ToolFailure, fail
@@ -64,6 +65,7 @@ async def _filter_comments(
     return comments
 
 
+@github_tool("fetching PR review comments")
 async def github_get_pr_reviews(
     repo_owner: str,
     repo_name: str,
@@ -110,9 +112,3 @@ async def github_get_pr_reviews(
     except ConnectionError as conn_error:
         logger.error(f"Connection error fetching PR review comments: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error fetching review comments for PR #{pr_number}: {e}",
-            exc_info=True,
-        )
-        return fail(f"❌ Error fetching PR review comments: {str(e)}")

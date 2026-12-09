@@ -14,6 +14,7 @@ import logging
 import os
 import subprocess
 
+from ..identity.env_policy import build_child_env
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import ToolFailure, fail
 from ._lock_retry import READ_ONLY_ENV
@@ -56,7 +57,7 @@ def _ignored_subset(working_dir: str, paths: list[str]) -> list[str]:
         input="\0".join(paths) + "\0",
         capture_output=True,
         text=True,
-        env={**os.environ, **READ_ONLY_ENV},
+        env=build_child_env(extra=READ_ONLY_ENV),
     )
     if proc.returncode not in (0, 1):
         raise OSError(f"git check-ignore failed: {proc.stderr.strip()}")

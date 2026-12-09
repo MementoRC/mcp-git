@@ -10,6 +10,7 @@ from mcp_server_git.github.client import GraphQLError, github_client_context
 from ..utils.tool_failure import fail
 from ._pr_format import format_issue_comment
 from ._pr_graphql import _CONVERT_TO_DRAFT_MUTATION, _MARK_READY_MUTATION
+from ._tool import github_tool
 from ._update_fields import first_required_error
 
 logger = logging.getLogger(__name__)
@@ -75,13 +76,9 @@ async def _run_draft_mutation(
     except ConnectionError as conn_error:
         logger.error(f"Connection error trying to {verb} PR: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error trying to {verb} PR #{pr_number}: {e}", exc_info=True
-        )
-        return fail(f"❌ Error trying to {verb} PR: {str(e)}")
 
 
+@github_tool("trying to mark ready for review PR")
 async def github_mark_pr_ready(repo_owner: str, repo_name: str, pr_number: int) -> str:
     """Mark a draft pull request as ready for review.
 
@@ -100,6 +97,7 @@ async def github_mark_pr_ready(repo_owner: str, repo_name: str, pr_number: int) 
     )
 
 
+@github_tool("trying to convert to draft PR")
 async def github_convert_pr_to_draft(
     repo_owner: str, repo_name: str, pr_number: int
 ) -> str:
@@ -152,6 +150,7 @@ def _build_update_payload(
     return payload, None
 
 
+@github_tool("updating PR")
 async def github_update_pr(
     repo_owner: str,
     repo_name: str,
@@ -198,11 +197,9 @@ async def github_update_pr(
     except ConnectionError as conn_error:
         logger.error(f"Connection error updating PR: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error updating PR #{pr_number}: {e}", exc_info=True)
-        return fail(f"❌ Error updating PR: {str(e)}")
 
 
+@github_tool("creating PR")
 async def github_create_pr(
     repo_owner: str,
     repo_name: str,
@@ -247,11 +244,9 @@ async def github_create_pr(
     except ConnectionError as conn_error:
         logger.error(f"Connection error creating PR: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error creating PR: {e}", exc_info=True)
-        return fail(f"❌ Error creating PR: {str(e)}")
 
 
+@github_tool("merging PR")
 async def github_merge_pr(
     repo_owner: str,
     repo_name: str,
@@ -306,11 +301,9 @@ async def github_merge_pr(
     except ConnectionError as conn_error:
         logger.error(f"Connection error merging PR: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error merging PR #{pr_number}: {e}", exc_info=True)
-        return fail(f"❌ Error merging PR: {str(e)}")
 
 
+@github_tool("adding comment")
 async def github_add_pr_comment(
     repo_owner: str, repo_name: str, pr_number: int, body: str
 ) -> str:
@@ -343,13 +336,9 @@ async def github_add_pr_comment(
     except ConnectionError as conn_error:
         logger.error(f"Connection error adding PR comment: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error adding comment to PR #{pr_number}: {e}", exc_info=True
-        )
-        return fail(f"❌ Error adding comment: {str(e)}")
 
 
+@github_tool("fetching PR comments")
 async def github_get_pr_comments(
     repo_owner: str, repo_name: str, pr_number: int
 ) -> str:
@@ -389,14 +378,9 @@ async def github_get_pr_comments(
     except ConnectionError as conn_error:
         logger.error(f"Connection error fetching PR comments: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error fetching comments for PR #{pr_number}: {e}",
-            exc_info=True,
-        )
-        return fail(f"❌ Error fetching PR comments: {str(e)}")
 
 
+@github_tool("replying to comment")
 async def github_reply_to_pr_comment(
     repo_owner: str, repo_name: str, pr_number: int, comment_id: int, body: str
 ) -> str:
@@ -436,26 +420,23 @@ async def github_reply_to_pr_comment(
     except ConnectionError as conn_error:
         logger.error(f"Connection error replying to PR comment: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error replying to comment #{comment_id} on PR #{pr_number}: {e}",
-            exc_info=True,
-        )
-        return fail(f"❌ Error replying to comment: {str(e)}")
 
 
+@github_tool("closing PR")
 async def github_close_pr(repo_owner: str, repo_name: str, pr_number: int) -> str:
     """Close a pull request."""
     logger.debug(f"🚀 Closing PR #{pr_number} in {repo_owner}/{repo_name}")
     return await github_update_pr(repo_owner, repo_name, pr_number, state="closed")
 
 
+@github_tool("reopening PR")
 async def github_reopen_pr(repo_owner: str, repo_name: str, pr_number: int) -> str:
     """Reopen a closed pull request."""
     logger.debug(f"🚀 Reopening PR #{pr_number} in {repo_owner}/{repo_name}")
     return await github_update_pr(repo_owner, repo_name, pr_number, state="open")
 
 
+@github_tool("editing PR description")
 async def github_edit_pr_description(
     repo_owner: str,
     repo_name: str,

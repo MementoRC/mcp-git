@@ -13,6 +13,7 @@ from mcp_server_git.github._branch_protection import (
 )
 from mcp_server_git.github._failures import http_failure
 from mcp_server_git.github._payload import provided_fields
+from mcp_server_git.github._tool import github_tool
 from mcp_server_git.github.check_markers import bool_marker
 from mcp_server_git.github.client import github_client_context
 from mcp_server_git.utils.tool_failure import fail
@@ -20,6 +21,7 @@ from mcp_server_git.utils.tool_failure import fail
 logger = logging.getLogger(__name__)
 
 
+@github_tool("getting Actions permissions")
 async def github_get_actions_permissions(
     repo_owner: str,
     repo_name: str,
@@ -57,13 +59,9 @@ async def github_get_actions_permissions(
     except ConnectionError as conn_error:
         logger.error(f"Connection error getting Actions permissions: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error getting Actions permissions: {e}", exc_info=True
-        )
-        return fail(f"❌ Error getting Actions permissions: {str(e)}")
 
 
+@github_tool("updating Actions permissions")
 async def github_update_actions_permissions(
     repo_owner: str,
     repo_name: str,
@@ -105,13 +103,9 @@ async def github_update_actions_permissions(
     except ConnectionError as conn_error:
         logger.error(f"Connection error updating Actions permissions: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error updating Actions permissions: {e}", exc_info=True
-        )
-        return fail(f"❌ Error updating Actions permissions: {str(e)}")
 
 
+@github_tool("getting workflow permissions")
 async def github_get_workflow_permissions(
     repo_owner: str,
     repo_name: str,
@@ -148,13 +142,9 @@ async def github_get_workflow_permissions(
     except ConnectionError as conn_error:
         logger.error(f"Connection error getting workflow permissions: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error getting workflow permissions: {e}", exc_info=True
-        )
-        return fail(f"❌ Error getting workflow permissions: {str(e)}")
 
 
+@github_tool("updating workflow permissions")
 async def github_update_workflow_permissions(
     repo_owner: str,
     repo_name: str,
@@ -201,13 +191,9 @@ async def github_update_workflow_permissions(
     except ConnectionError as conn_error:
         logger.error(f"Connection error updating workflow permissions: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error updating workflow permissions: {e}", exc_info=True
-        )
-        return fail(f"❌ Error updating workflow permissions: {str(e)}")
 
 
+@github_tool("getting branch protection")
 async def github_get_branch_protection(
     repo_owner: str,
     repo_name: str,
@@ -239,11 +225,9 @@ async def github_get_branch_protection(
     except ConnectionError as conn_error:
         logger.error(f"Connection error getting branch protection: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error getting branch protection: {e}", exc_info=True)
-        return fail(f"❌ Error getting branch protection: {str(e)}")
 
 
+@github_tool("updating branch protection")
 async def github_update_branch_protection(
     repo_owner: str,
     repo_name: str,
@@ -318,11 +302,9 @@ async def github_update_branch_protection(
     except ConnectionError as conn_error:
         logger.error(f"Connection error updating branch protection: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error updating branch protection: {e}", exc_info=True)
-        return fail(f"❌ Error updating branch protection: {str(e)}")
 
 
+@github_tool("deleting branch protection")
 async def github_delete_branch_protection(
     repo_owner: str,
     repo_name: str,
@@ -351,6 +333,3 @@ async def github_delete_branch_protection(
     except ConnectionError as conn_error:
         logger.error(f"Connection error deleting branch protection: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error deleting branch protection: {e}", exc_info=True)
-        return fail(f"❌ Error deleting branch protection: {str(e)}")

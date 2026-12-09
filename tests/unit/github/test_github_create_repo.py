@@ -371,7 +371,7 @@ class TestGitHubCreateRepoErrors:
 
             result = await github_create_repo(name="repo")
 
-            assert "Error:" in result
+            assert "Error creating repository" in result
             assert "Unexpected failure" in result
 
     @pytest.mark.asyncio

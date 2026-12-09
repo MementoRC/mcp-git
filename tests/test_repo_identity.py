@@ -14,7 +14,6 @@ from mcp_server_git.git._commit_runner import run_commit_process
 from mcp_server_git.git._gpg import resolve_gpg_key
 from mcp_server_git.git._push_auth import resolve_push_auth
 from mcp_server_git.git.security import enforce_secure_git_config
-from mcp_server_git.github.client import get_github_client
 from mcp_server_git.identity import (
     IdentityError,
     RepoIdentity,
@@ -23,7 +22,6 @@ from mcp_server_git.identity import (
     identity_for_slug,
     identity_scope,
     slug_from_url,
-    use_identity,
 )
 from mcp_server_git.lean.meta_tools import (
     _execute_registered_tool,
@@ -160,7 +158,7 @@ def test_resolve_push_auth_skips_identity_token_when_url_unmapped_but_origin_map
     monkeypatch.setenv("GITHUB_TOKEN", ENV_TOKEN)
     auth = resolve_push_auth(_mapped_repo(tmp_path), "https://github.com/fork/repo")
     assert auth is not None
-    assert (auth.token, auth.source) == (ENV_TOKEN, "env")
+    assert (auth.source, auth.targets) == ("env", ("fork/repo",))
 
 
 def test_execute_registered_tool_returns_error_result_when_identity_map_invalid(
@@ -172,6 +170,7 @@ def test_execute_registered_tool_returns_error_result_when_identity_map_invalid(
         implementation = staticmethod(lambda **_kw: "ok")
         schema = {"type": "object"}
         relative_path_params: frozenset = frozenset()
+        requires_owner = False
 
     class _Iface:
         _schema_cache: dict = {}
@@ -233,7 +232,7 @@ def test_resolve_push_auth_prefers_identity_token_when_repo_mapped(
     url = "https://github.com/MementoRC/Roth_Planner.git"
     auth = resolve_push_auth(_mapped_repo(tmp_path), url)
     assert auth is not None
-    assert (auth.token, auth.source) == (BOT_TOKEN, "identity:bot")
+    assert (auth.source, auth.targets) == ("identity:bot", ("MementoRC/Roth_Planner",))
     assert "identity: bot" in auth.success_note()
 
 
@@ -244,7 +243,7 @@ def test_resolve_push_auth_uses_env_token_when_repo_unmapped(
     repo = _mapped_repo(tmp_path, "git@github.com:other/repo.git")
     auth = resolve_push_auth(repo, "https://github.com/other/repo")
     assert auth is not None
-    assert (auth.token, auth.source) == (ENV_TOKEN, "env")
+    assert (auth.source, auth.targets) == ("env", ("other/repo",))
 
 
 def test_resolve_gpg_key_returns_identity_key_when_no_explicit_key(
@@ -294,23 +293,6 @@ def test_run_commit_process_uses_identity_author_when_extra_env_given(
     assert os.environ.get("GIT_AUTHOR_NAME") != "Bot Author"
 
 
-@pytest.mark.asyncio
-async def test_get_github_client_uses_context_token_when_identity_set(
-    identity_file, monkeypatch
-):
-    monkeypatch.setenv("GITHUB_TOKEN", ENV_TOKEN)
-    identity = identity_for_slug("mementorc/roth_planner")
-    with use_identity(identity):
-        client = get_github_client()
-    assert client is not None
-    assert client.token == BOT_TOKEN
-    await client.session.close()
-    client = get_github_client()
-    assert client is not None
-    assert client.token == ENV_TOKEN
-    await client.session.close()
-
-
 def test_validate_and_run_sets_identity_when_repo_params_mapped(identity_file):
     seen: list[str | None] = []
 
@@ -325,6 +307,7 @@ def test_validate_and_run_sets_identity_when_repo_params_mapped(identity_file):
         implementation = staticmethod(impl)
         schema = {"type": "object"}
         relative_path_params: frozenset = frozenset()
+        requires_owner = False
 
     class _Iface:
         _schema_cache: dict = {}

@@ -8,6 +8,7 @@ from datetime import datetime
 
 from mcp_server_git.github._paging import clamp_paging, invalid_choice
 from mcp_server_git.github._payload import login_of
+from mcp_server_git.github._tool import github_tool
 from mcp_server_git.github.check_markers import conclusion_marker
 from mcp_server_git.github.client import github_client_context
 from mcp_server_git.github.run_failed_logs import failed_job_logs_lines
@@ -52,6 +53,7 @@ def _job_lines(job: dict) -> list[str]:
     return lines
 
 
+@github_tool("getting workflow run")
 async def github_get_workflow_run(
     repo_owner: str, repo_name: str, run_id: int, include_logs: bool = False
 ) -> str:
@@ -118,11 +120,6 @@ async def github_get_workflow_run(
     except ConnectionError as conn_error:
         logger.error(f"Connection error getting workflow run: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(
-            f"Unexpected error getting workflow run #{run_id}: {e}", exc_info=True
-        )
-        return fail(f"❌ Error getting workflow run: {str(e)}")
 
 
 def _build_run_params(
@@ -318,6 +315,7 @@ def _pagination_footer(
     return [f"📄 Page {page} of {max_page} (use page parameter to see more)"]
 
 
+@github_tool("listing workflow runs")
 async def github_list_workflow_runs(
     repo_owner: str,
     repo_name: str,
@@ -429,6 +427,3 @@ async def github_list_workflow_runs(
     except ConnectionError as conn_error:
         logger.error(f"Connection error listing workflow runs: {conn_error}")
         return fail(f"❌ Network connection failed: {str(conn_error)}")
-    except Exception as e:
-        logger.error(f"Unexpected error listing workflow runs: {e}", exc_info=True)
-        return fail(f"❌ Error listing workflow runs: {str(e)}")

@@ -7,6 +7,7 @@ from collections.abc import Callable
 from typing import Any
 
 # Safe git import that handles ClaudeCode redirector conflicts
+from ..identity.env_policy import build_child_env
 from ..utils.git_import import Repo
 from ..utils.tool_failure import fail
 
@@ -119,6 +120,7 @@ def _check_latest_commit_signature(
             cwd=repo.working_dir,
             capture_output=True,
             text=True,
+            env=build_child_env(signing=True),
         )
         if verify_result.returncode != 0:
             warnings.append("Could not verify commit signatures")
@@ -199,6 +201,7 @@ def _autodetect_signing_key(
             ["gpg", "--list-secret-keys", "--keyid-format", "LONG"],
             capture_output=True,
             text=True,
+            env=build_child_env(),
         )
         if gpg_result.returncode != 0 or "sec" not in gpg_result.stdout:
             return _ERR_NO_KEYS_AVAILABLE if strict_mode else None

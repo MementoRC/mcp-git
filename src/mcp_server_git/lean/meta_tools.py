@@ -14,7 +14,9 @@ from typing import Any, cast
 
 from jsonschema import ValidationError, validate
 
-from ..identity import identity_scope
+from ..identity import IdentityError, IdentityRefused, identity_scope
+from ..identity.owner_ops import refuse_if_owner_only_tool
+from ..identity.refusal import unavailable
 from ..server_metadata import build_server_info
 from ._envelope import _is_error_result, build_tool_envelope
 from .json_sanitize import _sanitize_json_string
@@ -166,11 +168,17 @@ async def _validate_and_run(
     # Execute tool through its implementation
     # Check if implementation is async BEFORE calling to avoid race condition
     # where a sync function might return a coroutine object as data
-    with identity_scope(parameters):
-        if inspect.iscoroutinefunction(tool_def.implementation):
-            result = await tool_def.implementation(**parameters)
-        else:
-            result = tool_def.implementation(**parameters)
+    try:
+        with identity_scope(parameters):
+            refuse_if_owner_only_tool(tool_name, tool_def.requires_owner)
+            if inspect.iscoroutinefunction(tool_def.implementation):
+                result = await tool_def.implementation(**parameters)
+            else:
+                result = tool_def.implementation(**parameters)
+    except IdentityRefused as refusal:
+        result = refusal.as_failure()
+    except IdentityError as exc:
+        result = unavailable(exc).as_failure()
 
     return _build_envelope(tool_name, result, schema)
 

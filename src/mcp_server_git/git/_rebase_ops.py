@@ -1,9 +1,9 @@
 """Rebase, merge, cherry-pick, abort, and continue operations for MCP Git Server."""
 
 import logging
-import os
 import subprocess
 
+from ..identity.env_policy import build_child_env
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
 from ._commit_ops import signing_enforced
@@ -323,7 +323,7 @@ def git_continue(repo: Repo, operation: str) -> str:
             text=True,
             timeout=60,  # 60 second timeout for continue operations
             # Headless server has no editor; "true" accepts the prepared message as-is
-            env={**os.environ, "GIT_EDITOR": "true"},
+            env=build_child_env(signing=True, extra={"GIT_EDITOR": "true"}),
         )
 
         if result.returncode == 0:

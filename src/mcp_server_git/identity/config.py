@@ -16,6 +16,7 @@ import logging
 import os
 import threading
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
@@ -28,9 +29,12 @@ CONFIG_ENV_VAR = "MCP_GIT_IDENTITIES"
 DEFAULT_CONFIG = "~/.config/mcp-git/identities.toml"
 
 __all__ = [
+    "AppSpec",
     "IdentityError",
     "RepoIdentity",
+    "on_map_reload",
     "config_path",
+    "identity_default",
     "identity_for_owner",
     "identity_for_slug",
 ]
@@ -41,8 +45,26 @@ class IdentityError(Exception):
 
 
 @dataclass(frozen=True)
+class AppSpec:
+    """A GitHub App credential source (no secret: the key stays on disk)."""
+
+    app_id: int
+    private_key_file: Path
+    installation_id: int | None = None
+    # Commit attribution for the App (an App has no env file to carry it).
+    gpg_key: str | None = None
+    author_name: str | None = None
+    author_email: str | None = None
+    committer_name: str | None = None
+    committer_email: str | None = None
+
+
+@dataclass(frozen=True)
 class RepoIdentity:
-    """Credentials and commit attribution for one mapped identity."""
+    """Credentials and commit attribution for one mapped identity.
+
+    Exactly one of ``token`` (static env file) and ``app`` is set.
+    """
 
     name: str
     token: str | None = field(default=None, repr=False)
@@ -51,6 +73,7 @@ class RepoIdentity:
     author_email: str | None = None
     committer_name: str | None = None
     committer_email: str | None = None
+    app: AppSpec | None = None
 
     def commit_env(self) -> dict[str, str]:
         """GIT_AUTHOR_*/GIT_COMMITTER_* for one commit subprocess only."""
@@ -63,17 +86,33 @@ class RepoIdentity:
         return {k: v for k, v in pairs.items() if v}
 
 
-_Entries = dict[str, tuple[str, Path]]
+_Source = Path | AppSpec  # env file, or a GitHub App
+_Entries = dict[str, tuple[str, _Source]]
 
 
 class _IdentityMap(NamedTuple):
-    repos: _Entries  # lowercased ``owner/repo`` slug -> (identity, env file)
-    owners: _Entries  # lowercased owner login -> (identity, env file)
+    repos: _Entries  # lowercased ``owner/repo`` slug -> (identity, source)
+    owners: _Entries  # lowercased owner login -> (identity, source)
+    default: tuple[str, _Source] | None = None  # the ``default = true`` identity
+
+
+class _ParsedEntry(NamedTuple):
+    env_file: _Source
+    repos: list[str]
+    owners: list[str]
+    default: bool
 
 
 # (path, mtime_ns) -> parsed map, or the invalid-map reason (a str).
 _cache: dict[tuple[str, int], _IdentityMap | str] = {}
 _cache_lock = threading.Lock()
+_reload_hooks: list[Callable[[], None]] = []
+
+
+def on_map_reload(hook: Callable[[], None]) -> None:
+    """Run *hook* whenever ``identities.toml`` changes (token cache invalidation)."""
+    if hook not in _reload_hooks:
+        _reload_hooks.append(hook)
 
 
 def config_path() -> Path:
@@ -87,16 +126,75 @@ def _str_list(name: str, entry: dict, key: str) -> list[str]:
     return value
 
 
-def _parse_entry(name: str, entry: object) -> tuple[Path, list[str], list[str]]:
-    if not isinstance(entry, dict):
-        raise ValueError(f"identity '{name}' must be a table")
+def _int_field(name: str, entry: dict, key: str) -> int:
+    value = entry.get(key)
+    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+        raise ValueError(f"identity '{name}': {key} must be a positive integer")
+    return value
+
+
+_ATTRIBUTION_KEYS = (
+    "gpg_key",
+    "author_name",
+    "author_email",
+    "committer_name",
+    "committer_email",
+)
+
+
+def _opt_str(name: str, entry: dict, key: str) -> str | None:
+    value = entry.get(key)
+    if value is not None and not isinstance(value, str):
+        raise ValueError(f"identity '{name}': {key} must be a string")
+    return value or None
+
+
+def _parse_app(name: str, entry: dict) -> AppSpec:
+    key_file = entry.get("private_key_file")
+    if not isinstance(key_file, str):
+        raise ValueError(f"identity '{name}': private_key_file must be a string")
+    installation = (
+        _int_field(name, entry, "installation_id")
+        if "installation_id" in entry
+        else None
+    )
+    return AppSpec(
+        _int_field(name, entry, "app_id"),
+        Path(key_file).expanduser(),
+        installation,
+        *(_opt_str(name, entry, key) for key in _ATTRIBUTION_KEYS),
+    )
+
+
+def _parse_source(name: str, entry: dict) -> _Source:
+    """Exactly one credential source: ``env_file`` or ``app_id`` + key."""
+    app_keys = {"app_id", "private_key_file", "installation_id"} & entry.keys()
+    if "env_file" in entry and app_keys:
+        raise ValueError(
+            f"identity '{name}': set either env_file or app_id/private_key_file, "
+            "not both"
+        )
+    if app_keys:
+        return _parse_app(name, entry)
     env_file = entry.get("env_file")
     if not isinstance(env_file, str):
-        raise ValueError(f"identity '{name}': env_file must be a string")
-    return (
-        Path(env_file).expanduser(),
+        raise ValueError(
+            f"identity '{name}': env_file (or app_id + private_key_file) required"
+        )
+    return Path(env_file).expanduser()
+
+
+def _parse_entry(name: str, entry: object) -> _ParsedEntry:
+    if not isinstance(entry, dict):
+        raise ValueError(f"identity '{name}' must be a table")
+    default = entry.get("default", False)
+    if not isinstance(default, bool):
+        raise ValueError(f"identity '{name}': default must be a boolean")
+    return _ParsedEntry(
+        _parse_source(name, entry),
         _str_list(name, entry, "repos"),
         _str_list(name, entry, "owners"),
+        default,
     )
 
 
@@ -109,10 +207,23 @@ def _parse(path: Path) -> _IdentityMap | str:
             raise ValueError("identities must be a table")
         repo_map: _Entries = {}
         owner_map: _Entries = {}
+        default: tuple[str, _Source] | None = None
         for name, entry in identities.items():
-            env_file, repos, owners = _parse_entry(name, entry)
+            env_file, repos, owners, is_default = _parse_entry(name, entry)
+            if is_default:
+                if default is not None:
+                    raise ValueError(
+                        f"default = true on both '{default[0]}' and '{name}'"
+                    )
+                default = (name, env_file)
             for slug in repos:
-                repo_map[slug.lower()] = (name, env_file)
+                seen = repo_map.get(slug.strip().lower())
+                if seen and seen[0] != name:
+                    raise ValueError(
+                        f"repo '{slug}' is listed under both identities "
+                        f"'{seen[0]}' and '{name}'"
+                    )
+                repo_map[slug.strip().lower()] = (name, env_file)
             for owner in owners:
                 prior = owner_map.get(owner.strip().lower())
                 if prior and prior[0] != name:
@@ -121,7 +232,7 @@ def _parse(path: Path) -> _IdentityMap | str:
                         f"'{prior[0]}' and '{name}'"
                     )
                 owner_map[owner.strip().lower()] = (name, env_file)
-        return _IdentityMap(repo_map, owner_map)
+        return _IdentityMap(repo_map, owner_map, default)
     except (OSError, ValueError) as exc:  # TOMLDecodeError is a ValueError
         logger.warning("Invalid identity map %s: %s", path, exc)
         return str(exc)
@@ -135,6 +246,9 @@ def _load_map() -> _IdentityMap:
         return _IdentityMap({}, {})
     with _cache_lock:
         if key not in _cache:
+            if _cache:  # identities.toml changed: drop state derived from it
+                for hook in _reload_hooks:
+                    hook()
             _cache.clear()
             _cache[key] = _parse(path)
         loaded = _cache[key]
@@ -143,7 +257,35 @@ def _load_map() -> _IdentityMap:
     return loaded
 
 
-def _build(name: str, env_file: Path) -> RepoIdentity:
+def _build_app(name: str, app: AppSpec) -> RepoIdentity:
+    try:
+        mode = app.private_key_file.stat().st_mode
+    except OSError:
+        raise IdentityError(
+            f"identity '{name}': private key {app.private_key_file} "
+            "missing or unreadable"
+        ) from None
+    if mode & 0o077:
+        # Owner decision 2026-12-09: group/world-accessible keys are refused.
+        raise IdentityError(
+            f"identity '{name}': private key {app.private_key_file} is "
+            f"group/world accessible (mode {mode & 0o777:04o}); "
+            f"chmod 600 {app.private_key_file}"
+        )
+    return RepoIdentity(
+        name=name,
+        app=app,
+        gpg_key=app.gpg_key,
+        author_name=app.author_name,
+        author_email=app.author_email,
+        committer_name=app.committer_name,
+        committer_email=app.committer_email,
+    )
+
+
+def _build(name: str, env_file: _Source) -> RepoIdentity:
+    if isinstance(env_file, AppSpec):
+        return _build_app(name, env_file)
     try:
         values = dotenv_values(env_file) if env_file.is_file() else None
     except (OSError, UnicodeDecodeError):
@@ -189,4 +331,14 @@ def identity_for_owner(owner: str) -> RepoIdentity | None:
             identities) or the mapped env file is invalid.
     """
     hit = _load_map().owners.get(owner.strip().lower())
+    return _build(*hit) if hit else None
+
+
+def identity_default() -> RepoIdentity | None:
+    """The ``default = true`` identity, else None.
+
+    Raises:
+        IdentityError: the map or the default identity's env file is invalid.
+    """
+    hit = _load_map().default
     return _build(*hit) if hit else None

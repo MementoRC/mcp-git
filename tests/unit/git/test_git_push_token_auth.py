@@ -1,35 +1,31 @@
-"""git_push authenticates every GitHub HTTPS push path the same way (#303).
+"""git_push authenticates every GitHub HTTPS push path the same way (#303, #362).
 
 The remote is configured as ``https://github.com/owner/repo.git`` while a
 ``url.<bare>.insteadOf`` rewrite in the repo config sends git to a local bare
 repository, so git really runs. A local transport never consults credential
 helpers, so the argv/env handed to git is captured by a spy on
-``git.cmd.Git.execute`` that still runs the real command. The credential-fill
-tests then prove, with real git, that the per-call override bypasses a broken
-global helper.
+``git.cmd.Git.execute`` that still runs the real command. The token itself
+never reaches argv or env: the child only gets a socket path and a nonce (the
+helper protocol is covered in ``test_credential_helper_protocol.py``).
 """
 
-import os
-import subprocess
 from pathlib import Path
 
 import git
 import git.cmd
 import pytest
 
-from mcp_server_git.git import _github_token
-from mcp_server_git.git._push_auth import (
-    CREDENTIAL_OVERRIDES,
-    TOKEN_ENV_VAR,
-    TOKEN_HELPER,
-    PushAuth,
-)
 from mcp_server_git.git.operations import git_push
+from mcp_server_git.identity.credential_wire import ENV_NONCE, ENV_SOCKET
 
 TOKEN = "ghp_testtoken1234567890"
+GRANT_KEYS = {ENV_SOCKET, ENV_NONCE}
 GITHUB_URL = "https://github.com/owner/repo.git"
 BROKEN_HELPER = "!/nonexistent/gh auth git-credential"
-ENV_NOTE = "\n🔐 Used server GitHub token (GITHUB_TOKEN environment variable)"
+ENV_NOTE = (
+    "\n🔐 Authenticated via per-call credential helper"
+    " (GITHUB_TOKEN environment variable)"
+)
 
 Calls = list[tuple[list[str], dict[str, str] | None]]
 
@@ -45,8 +41,8 @@ NETWORK_BLOCK = (
 def isolated_git_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Global config whose github helper points at a missing executable.
 
-    The token is injected explicitly (fake env value; gh stubbed to None) so
-    resolution can never fall through to the machine's real token.
+    The token is injected explicitly (fake env value) so resolution can never
+    fall through to the machine's real token.
     """
     home = tmp_path / "home"
     home.mkdir()
@@ -59,7 +55,6 @@ def isolated_git_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(gitconfig))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GITHUB_TOKEN", TOKEN)
-    monkeypatch.setattr(_github_token, "_get_github_token_from_cli", lambda: None)
     return gitconfig
 
 
@@ -121,7 +116,7 @@ _MODES = {
 
 
 @pytest.mark.parametrize("mode", list(_MODES))
-def test_git_push_passes_token_in_env_only_when_github_https_push_uses_path(
+def test_git_push_passes_grant_not_token_when_github_https_push_uses_path(
     work_repo: git.Repo, git_calls: Calls, mode: str
 ) -> None:
     work_repo.git.push("origin", "main:feature")
@@ -132,14 +127,9 @@ def test_git_push_passes_token_in_env_only_when_github_https_push_uses_path(
     assert result.startswith("✅"), result
     assert result.endswith(ENV_NOTE)
     argv, env = _push_call(git_calls)
-    assert argv[1 : argv.index("push")] == [
-        "-c",
-        "credential.helper=",
-        "-c",
-        TOKEN_HELPER,
-    ]
     assert all(TOKEN not in arg for arg in argv)
-    assert env == {TOKEN_ENV_VAR: TOKEN, "GIT_TERMINAL_PROMPT": "0"}
+    assert env is not None and set(env) == GRANT_KEYS
+    assert TOKEN not in "".join(env.values())
     assert TOKEN not in result
 
 
@@ -152,7 +142,7 @@ def test_git_push_returns_env_source_note_when_token_from_environment(
     assert [h.name for h in git.Repo(bare_remote).heads] == ["main"]
 
 
-def test_git_push_returns_dotenv_source_note_when_token_in_repo_dotenv(
+def test_git_push_uses_system_git_when_token_only_in_repo_dotenv(
     work_repo: git.Repo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("GITHUB_TOKEN")
@@ -160,18 +150,8 @@ def test_git_push_returns_dotenv_source_note_when_token_in_repo_dotenv(
 
     result = git_push(work_repo)
 
-    assert result.endswith("\n🔐 Used server GitHub token (repo .env GITHUB_TOKEN)")
-
-
-def test_git_push_returns_cli_source_note_when_only_gh_has_token(
-    work_repo: git.Repo, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv("GITHUB_TOKEN")
-    monkeypatch.setattr(_github_token, "_get_github_token_from_cli", lambda: TOKEN)
-
-    result = git_push(work_repo, refspec="main:refs/heads/copy")
-
-    assert result.endswith("\n🔐 Used server GitHub token (GitHub CLI gh auth token)")
+    assert "per-call credential helper" not in result
+    assert TOKEN not in result
 
 
 def test_git_push_leaves_token_out_of_git_config_when_push_succeeds(
@@ -241,7 +221,7 @@ def test_git_push_applies_override_when_only_pushurl_is_github_https(
     result = git_push(work_repo)
 
     assert result.endswith(ENV_NOTE)
-    assert "credential.helper=" in _push_call(git_calls)[0]
+    assert set(_push_call(git_calls)[1] or {}) == GRANT_KEYS
     assert [h.name for h in git.Repo(bare_remote).heads] == ["main"]
 
 
@@ -262,10 +242,7 @@ def test_git_push_applies_override_when_remote_argument_is_github_url(
     result = git_push(work_repo, remote=GITHUB_URL, branch="main")
 
     assert result == f"✅ Successfully pushed main to {GITHUB_URL}" + ENV_NOTE
-    assert _push_call(git_calls)[1] == {
-        TOKEN_ENV_VAR: TOKEN,
-        "GIT_TERMINAL_PROMPT": "0",
-    }
+    assert set(_push_call(git_calls)[1] or {}) == GRANT_KEYS
 
 
 def test_git_push_fails_locally_when_github_url_is_not_rewritten(
@@ -279,41 +256,4 @@ def test_git_push_fails_locally_when_github_url_is_not_rewritten(
     assert result.startswith("❌ Push failed (exit 128): "), result
     assert "transport 'https' not allowed" in result
     assert TOKEN not in result
-    assert "credential.helper=" in _push_call(git_calls)[0]
-
-
-def _credential_fill(options: list[str], cwd: Path) -> subprocess.CompletedProcess:
-    argv = ["git"]
-    for option in options:
-        argv += ["-c", option]
-    auth = PushAuth(token=TOKEN, source="env")
-    return subprocess.run(
-        [*argv, "credential", "fill"],
-        input="protocol=https\nhost=github.com\npath=owner/repo.git\n\n",
-        capture_output=True,
-        text=True,
-        env={**os.environ, **auth.env()},
-        cwd=cwd,
-        timeout=30,
-        check=False,
-    )
-
-
-def test_credential_fill_returns_server_token_when_global_helper_is_missing(
-    tmp_path: Path,
-) -> None:
-    result = _credential_fill(list(CREDENTIAL_OVERRIDES), tmp_path)
-
-    assert result.returncode == 0, result.stderr
-    assert "username=x-access-token\n" in result.stdout
-    assert f"password={TOKEN}\n" in result.stdout
-    assert "nonexistent" not in result.stderr
-
-
-def test_credential_fill_runs_broken_global_helper_when_reset_is_absent(
-    tmp_path: Path,
-) -> None:
-    """Control: without the reset the stale global helper is consulted."""
-    result = _credential_fill([TOKEN_HELPER], tmp_path)
-
-    assert "/nonexistent/gh" in result.stderr
+    assert set(_push_call(git_calls)[1] or {}) == GRANT_KEYS

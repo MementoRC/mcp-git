@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from mcp_server_git.github.ci_logs import github_get_job_logs
+from mcp_server_git.identity.refusal import RefusalFailure
 from mcp_server_git.utils.tool_failure import ToolFailure
 
 _TAIL_LINES = 100
@@ -14,6 +15,8 @@ async def _job_log_tail(repo_owner: str, repo_name: str, job: dict) -> str:
     result = await github_get_job_logs(
         repo_owner, repo_name, job["id"], tail_lines=_TAIL_LINES
     )
+    if isinstance(result, RefusalFailure):
+        raise result.refusal  # typed refusal stays typed (#366)
     if isinstance(result, ToolFailure):
         reason = str(result).strip().splitlines()[-1]
         return (

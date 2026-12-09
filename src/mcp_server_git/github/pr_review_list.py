@@ -7,6 +7,7 @@ import logging
 from collections import Counter
 from typing import Any
 
+from mcp_server_git.github._tool import github_tool
 from mcp_server_git.github.client import github_client_context
 
 from ..utils.tool_failure import ToolFailure, fail
@@ -76,6 +77,7 @@ def _keep(
     return (row["commit_id"] or "").lower().startswith(commit_id.lower())
 
 
+@github_tool("listing PR reviews")
 async def github_list_pr_reviews(
     repo_owner: str,
     repo_name: str,
@@ -113,9 +115,6 @@ async def github_list_pr_reviews(
         return fail(f"❌ {auth_error}")
     except ConnectionError as conn_error:
         return fail(f"❌ Network connection failed: {conn_error}")
-    except Exception as e:
-        logger.error(f"Error listing reviews for PR #{pr_number}: {e}", exc_info=True)
-        return fail(f"❌ Error listing PR reviews: {e}")
 
     rows = [_row(r) for r in reviews]
     kept = [r for r in rows if _keep(r, authors, commit_id)]

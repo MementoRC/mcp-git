@@ -10,7 +10,6 @@ from unittest.mock import MagicMock
 import pytest
 from git.exc import GitCommandError
 
-from mcp_server_git.git import _github_token
 from mcp_server_git.git.operations import git_push
 from mcp_server_git.lean.interface import GitLeanInterface
 from mcp_server_git.server_metadata import build_server_info
@@ -35,7 +34,6 @@ def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> Path
         + '[protocol "https"]\n\tallow = never\n[protocol "http"]\n\tallow = never\n'
     )
     monkeypatch.setenv("GITHUB_TOKEN", "ghp_fake_credential_test_token")
-    monkeypatch.setattr(_github_token, "_get_github_token_from_cli", lambda: None)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(gitconfig))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")

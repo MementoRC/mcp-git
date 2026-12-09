@@ -2,8 +2,14 @@
 
 import logging
 
+from ..identity.refusal import IdentityRefused
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
+from ._transport_auth import (
+    submodule_transport_auth,
+    supplied_url_auth,
+    transport_env,
+)
 from .error_text import clean_git_error_text
 
 logger = logging.getLogger(__name__)
@@ -96,9 +102,12 @@ def git_submodule_add(
         if branch:
             args.extend(["--branch", branch])
         args.extend([url, path])
-        repo.git.submodule(*args)
+        with transport_env(supplied_url_auth(repo, url)) as extra:
+            repo.git.submodule(*args, **extra)
         branch_info = f" (branch: {branch})" if branch else ""
         return f"✅ Submodule added at '{path}' from {url}{branch_info}"
+    except IdentityRefused as refusal:
+        return refusal.as_failure()
     except GitCommandError as e:
         return fail(
             f"❌ Submodule add failed: {clean_git_error_text(e.stderr, 'stderr')}"
@@ -127,26 +136,23 @@ def git_submodule_update(
         Success or error message
     """
     try:
-        args = ["update"]
-        if init:
-            args.append("--init")
-        if recursive:
-            args.append("--recursive")
-        if remote:
-            args.append("--remote")
-        if paths:
-            args.extend(paths)
-        repo.git.submodule(*args)
+        flags = [
+            name
+            for name, on in (
+                ("init", init),
+                ("recursive", recursive),
+                ("remote", remote),
+            )
+            if on
+        ]
+        args = ["update", *(f"--{name}" for name in flags), *(paths or [])]
+        with transport_env(submodule_transport_auth(repo, paths)) as extra:
+            repo.git.submodule(*args, **extra)
         scope = ", ".join(paths) if paths else "all submodules"
-        flags = []
-        if init:
-            flags.append("init")
-        if recursive:
-            flags.append("recursive")
-        if remote:
-            flags.append("remote")
         flag_info = f" [{', '.join(flags)}]" if flags else ""
         return f"✅ Submodules updated{flag_info}: {scope}"
+    except IdentityRefused as refusal:
+        return refusal.as_failure()
     except GitCommandError as e:
         return fail(
             f"❌ Submodule update failed: {clean_git_error_text(e.stderr, 'stderr')}"
@@ -172,9 +178,12 @@ def git_submodule_sync(
         args = ["sync"]
         if recursive:
             args.append("--recursive")
+        # Local-only (copies .gitmodules URLs into .git/config): no transport.
         repo.git.submodule(*args)
         recursive_info = " (recursive)" if recursive else ""
         return f"✅ Submodule URLs synced from .gitmodules{recursive_info}"
+    except IdentityRefused as refusal:
+        return refusal.as_failure()
     except GitCommandError as e:
         return fail(
             f"❌ Submodule sync failed: {clean_git_error_text(e.stderr, 'stderr')}"

@@ -1,21 +1,22 @@
 """Push operation (authentication, force controls, delete/refspec) for MCP Git Server."""
 
 import logging
-import os
 import re
 import subprocess
-from pathlib import Path
 
+from ..identity.refusal import IdentityRefused
 from ..utils.credential_helpers import credential_hint
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
+from ._git_env import git_env
 from ._push_auth import (
     PushAuth,
     configured_push_url,
     is_github_https,
-    resolve_push_auth,
+    refuse_ungranted_push,
     run_push,
 )
+from ._transport_auth import push_transport_auth
 from .error_text import clean_git_error_text
 
 logger = logging.getLogger(__name__)
@@ -247,20 +248,10 @@ def _success_message(
     return success_msg
 
 
-def _system_git_failure(
-    repo: Repo, error_output: str, force: bool, force_with_lease: bool
-) -> str:
+def _system_git_failure(error_output: str, force: bool, force_with_lease: bool) -> str:
     """Render a failed system-git push."""
     if "Authentication failed" in error_output or _HTTP_401.search(error_output):
-        repo_env = Path(repo.working_dir) / ".env"
-        token_status = "SET" if os.getenv("GITHUB_TOKEN") else "NOT SET"
-        return fail(
-            f"❌ {_AUTH_HELP}"
-            f"🔍 DEBUG: GITHUB_TOKEN: {token_status}, "
-            f".env exists: {repo_env.exists()}, "
-            f"working_dir: {repo.working_dir}\n"
-            f"🔍 System git error: {error_output}"
-        )
+        return fail(f"❌ {_AUTH_HELP}🔍 System git error: {error_output}")
     if _HTTP_403.search(error_output) or "Permission denied" in error_output:
         return _PERMISSION_DENIED
     if "non-fast-forward" in error_output:
@@ -276,7 +267,8 @@ def _push_with_system_git(
     force: bool,
     force_with_lease: bool,
 ) -> str:
-    """Fallback to system git with credential helpers."""
+    """Fallback to system git with credential helpers (never under identity/strict)."""
+    refuse_ungranted_push(url)
     logger.debug("🔍 DEBUG: NO TOKEN FOUND - falling back to system git")
     logger.info("No GitHub token available, falling back to system git authentication")
     try:
@@ -291,6 +283,7 @@ def _push_with_system_git(
             capture_output=True,
             text=True,
             timeout=PUSH_OPERATION_TIMEOUT,
+            env=git_env(cmd),
         )
 
         logger.debug(f"🔍 DEBUG: System git return code: {result.returncode}")
@@ -300,7 +293,7 @@ def _push_with_system_git(
         if result.returncode == 0:
             return success_msg + "\n🔐 Used system git authentication"
         error_output = result.stderr.strip()
-        failure = _system_git_failure(repo, error_output, force, force_with_lease)
+        failure = _system_git_failure(error_output, force, force_with_lease)
         return _with_hint(failure, error_output, url, repo)
     except subprocess.TimeoutExpired:
         return fail(
@@ -318,7 +311,8 @@ def _push_regular(
     force: bool,
     force_with_lease: bool,
 ) -> str:
-    """Regular push (SSH or non-GitHub remotes)."""
+    """Regular push (SSH or non-GitHub remotes; never under identity/strict)."""
+    refuse_ungranted_push(url)
     try:
         repo.git.push(*push_args)
         return success_msg
@@ -331,7 +325,6 @@ def _push_regular(
 
 
 def _outer_git_error(
-    repo: Repo,
     error_text: str,
     status: int | str | None,
     force: bool,
@@ -339,17 +332,7 @@ def _outer_git_error(
 ) -> str:
     """Render a GitCommandError that escaped the inner push paths."""
     if "Authentication failed" in error_text or _HTTP_401.search(error_text):
-        repo_env = Path(repo.working_dir) / ".env"
-        token = os.getenv("GITHUB_TOKEN", "")
-        # Length only: never echo any part of the token (#303).
-        token_info = f"SET (length={len(token)})" if token else "NOT SET"
-        return fail(
-            f"❌ {_AUTH_HELP}"
-            f"🔍 DEBUG [OUTER_EXCEPTION]: GITHUB_TOKEN: {token_info}, "
-            f".env exists: {repo_env.exists()}, "
-            f"working_dir: {repo.working_dir}\n"
-            f"🔍 Outer GitPython error: {error_text}"
-        )
+        return fail(f"❌ {_AUTH_HELP}🔍 Outer GitPython error: {error_text}")
     if _HTTP_403.search(error_text):
         return _PERMISSION_DENIED
     if "non-fast-forward" in error_text:
@@ -447,7 +430,9 @@ def git_push(
                 return fail("❌ No active branch found and no branch specified")
 
         url = configured_push_url(repo, remote)
-        auth = resolve_push_auth(repo, url)
+        auth = push_transport_auth(repo, remote, url)
+        if auth is None and (refspec is not None or delete):
+            refuse_ungranted_push(url)  # raw refspec/delete never use ambient creds
         if refspec is not None:
             return _push_refspec(
                 repo,
@@ -480,7 +465,9 @@ def git_push(
 
     except GitCommandError as e:
         error_text = clean_git_error_text(e.stderr, "stderr")
-        failure = _outer_git_error(repo, error_text, e.status, force, force_with_lease)
+        failure = _outer_git_error(error_text, e.status, force, force_with_lease)
         return _with_hint(failure, error_text, url, repo)
+    except IdentityRefused as refusal:
+        return refusal.as_failure()
     except Exception as e:
         return fail(f"❌ Push error: {str(e)}")
