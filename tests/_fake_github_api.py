@@ -22,6 +22,8 @@ class FakeApi:
         self.requests: list[tuple[str, str]] = []
         self.reject_repo_calls = False  # answer 401 to /repos/... (dead App token)
         self.mints = 0
+        # When set, ``POST .../access_tokens`` answers (status, JSON body, headers).
+        self.mint_error: tuple[int, dict, dict[str, str]] | None = None
 
     def count(self, path: str) -> int:
         return sum(1 for _method, p in self.requests if p == path)
@@ -37,6 +39,9 @@ class FakeApi:
     async def handle(self, request: web.Request) -> web.Response:
         self.requests.append((request.method, request.path))
         if request.path.endswith("/access_tokens"):
+            if self.mint_error is not None:
+                status, body, headers = self.mint_error
+                return web.json_response(body, status=status, headers=headers)
             return self._mint()
         if self.reject_repo_calls and request.path.startswith("/repos/"):
             return web.json_response({"message": "Bad credentials"}, status=401)

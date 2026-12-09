@@ -57,6 +57,19 @@ def _effective_status(resp: aiohttp.ClientResponse) -> int:
     return resp.status
 
 
+async def _read_json(resp: aiohttp.ClientResponse) -> Any:
+    """The JSON body, or None when empty or not JSON (error bodies are best effort).
+
+    The body is only inspected (e.g. for a "suspended" message), never logged.
+    """
+    try:
+        return await resp.json(content_type=None)
+    except (aiohttp.ContentTypeError, ValueError):
+        if resp.ok:
+            raise
+        return None
+
+
 async def _call(
     method: str,
     path: str,
@@ -74,7 +87,7 @@ async def _call(
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.request(method, url, headers=headers, json=body) as resp:
-                data = await resp.json(content_type=None) if resp.ok else None
+                data = await _read_json(resp)
                 return _effective_status(resp), data
     except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
         hint = f"GitHub API unreachable ({type(exc).__name__}). Retry later."
