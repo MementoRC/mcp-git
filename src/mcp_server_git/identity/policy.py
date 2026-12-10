@@ -1,27 +1,40 @@
 """``[policy]`` table of identities.toml (issue #362).
 
 ``strict`` is read once (at startup, or on first use) and then pinned: a later
-edit of the file logs a warning and keeps the startup value. ``owner_logins``
-follows the file (an mtime change invalidates the cache).
+edit of the file logs a warning and keeps the startup value. ``owner_logins``,
+``gated_repos`` and ``gated_ruleset_names`` follow the file (an mtime change
+invalidates the cache).
 """
 
 import logging
 import threading
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .config import IdentityError, config_path
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["Policy", "current_policy", "init_policy", "is_strict", "reset_policy"]
+__all__ = [
+    "Policy",
+    "current_policy",
+    "gate_policy",
+    "init_policy",
+    "is_strict",
+    "reset_policy",
+]
+
+
+DEFAULT_GATED_RULESETS = ("oracle-ruleset",)
 
 
 @dataclass(frozen=True)
 class Policy:
     strict: bool = False
     owner_logins: frozenset[str] = frozenset()
+    gated_repos: frozenset[str] = frozenset()
+    gated_ruleset_names: frozenset[str] = frozenset(DEFAULT_GATED_RULESETS)
 
 
 _lock = threading.Lock()
@@ -38,14 +51,24 @@ def _parse(path: Path) -> Policy:
     if not isinstance(table, dict):
         raise IdentityError(f"identity map {path}: policy must be a table")
     strict = table.get("strict", False)
-    logins = table.get("owner_logins", [])
     if not isinstance(strict, bool):
         raise IdentityError(f"identity map {path}: policy.strict must be a boolean")
-    if not isinstance(logins, list) or not all(isinstance(x, str) for x in logins):
+    return Policy(
+        strict,
+        _names(table, "owner_logins", [], path),
+        _names(table, "gated_repos", [], path),
+        _names(table, "gated_ruleset_names", list(DEFAULT_GATED_RULESETS), path),
+    )
+
+
+def _names(table: dict, key: str, default: list[str], path: Path) -> frozenset[str]:
+    """A lower-cased, stripped set from a list-of-strings key."""
+    values = table.get(key, default)
+    if not isinstance(values, list) or not all(isinstance(x, str) for x in values):
         raise IdentityError(
-            f"identity map {path}: policy.owner_logins must be a list of strings"
+            f"identity map {path}: policy.{key} must be a list of strings"
         )
-    return Policy(strict, frozenset(x.strip().lower() for x in logins))
+    return frozenset(x.strip().lower() for x in values)
 
 
 def _load() -> tuple[tuple[str, int], Policy]:
@@ -71,13 +94,24 @@ def init_policy() -> Policy:
 
 
 def current_policy() -> Policy:
+    """The live policy; an invalid reload falls back to the startup copy."""
+    try:
+        return gate_policy()
+    except IdentityError as exc:
+        logger.warning("Ignoring invalid identity policy on reload: %s", exc)
+        return init_policy()
+
+
+def gate_policy() -> Policy:
+    """The live policy for merge-gate decisions.
+
+    Raises:
+        IdentityError: the file is currently invalid. The gate must fail closed
+            rather than use the startup copy, which may lack newer gates.
+    """
     startup = init_policy()
     with _lock:
-        try:
-            key, fresh = _load()
-        except IdentityError as exc:
-            logger.warning("Ignoring invalid identity policy on reload: %s", exc)
-            return startup
+        key, fresh = _load()
         if fresh.strict != startup.strict and key not in _warned:
             _warned.add(key)
             logger.warning(
@@ -85,7 +119,7 @@ def current_policy() -> Policy:
                 "server to apply it (keeping strict=%s)",
                 startup.strict,
             )
-        return Policy(startup.strict, fresh.owner_logins)
+        return replace(fresh, strict=startup.strict)
 
 
 def is_strict() -> bool:

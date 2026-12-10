@@ -13,6 +13,7 @@ from ..identity.app_api import api_base_url
 from ..identity.app_tokens import evict_token
 from ..identity.broker import LEGACY_IDENTITY, resolve
 from ..identity.credential import fingerprint_of
+from ..identity.merge_gate import refuse_graphql_merge, refuse_rest_merge
 from ..identity.owner_ops import check_graphql, check_rest
 from ..identity.refusal import IDENTITY_UNAVAILABLE, IdentityRefused
 from .graphql_errors import summarize_graphql_errors
@@ -85,8 +86,9 @@ class GitHubClient:
     async def _request(
         self, method: str, endpoint: str, headers: dict[str, str], **kwargs
     ) -> aiohttp.ClientResponse:
-        """Send one request: owner-only backstop first, App-token 401 eviction after."""
+        """Send one request: owner-only and gated-merge backstops first, App-token 401 eviction after."""
         check_rest(method, endpoint)
+        await refuse_rest_merge(method, endpoint, self.token)
         url = f"{self.base_url}/{endpoint.lstrip('/')}"
         full = {
             "Authorization": f"Bearer {self.token}",
@@ -140,6 +142,7 @@ class GitHubClient:
         Returns the ``data`` object of a successful response.
         """
         check_graphql(query)
+        await refuse_graphql_merge(query, self.token)
         payload: dict[str, Any] = {"query": query}
         if variables is not None:
             payload["variables"] = variables
