@@ -16,6 +16,26 @@ paths = ["docs/locked/**", ".github/workflows", "**/secrets.yml"]
 """
 
 
+def apply_ci_like_env(monkeypatch, tmp_path: Path) -> None:
+    """Reproduce a CI runner: no signing key, no ~/.gitconfig, signing not enforced.
+
+    The gate runs before signing, so a refusal still comes from
+    PROTECTED_PATH_REFUSED; signing is off only so the allowed paths can run.
+    """
+    from mcp_server_git.git import _filter_ops, _rebase_ops
+
+    empty = tmp_path / "empty.gitconfig"
+    empty.write_text("")
+    monkeypatch.delenv("GPG_SIGNING_KEY", raising=False)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for role in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{role}_NAME", "Tester")
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", "t@example.com")
+    monkeypatch.setattr(_rebase_ops, "signing_enforced", lambda: False)
+    monkeypatch.setattr(_filter_ops, "signing_enforced", lambda: False)
+
+
 def write_policy(text: str) -> Path:
     path = policy_path()
     path.parent.mkdir(parents=True, exist_ok=True)
