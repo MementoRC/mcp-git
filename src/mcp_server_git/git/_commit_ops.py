@@ -13,6 +13,7 @@ from ._commit_runner import CommitTimeoutError, run_commit_process
 from ._gpg import resolve_gpg_key
 from ._lock_retry import READ_ONLY_ENV
 from ._no_verify_guard import no_verify_refusal
+from ._protected_paths import gated_call, staged_paths
 from .error_text import clean_git_error_text
 
 logger = logging.getLogger(__name__)
@@ -70,8 +71,12 @@ def git_commit(
     )
     if option_error:
         return option_error
-    return _git_commit_once(
-        repo, option_args, amend, gpg_sign, gpg_key_id, allow_empty, no_verify
+    return gated_call(
+        repo,
+        lambda: staged_paths(repo, amend),
+        lambda: _git_commit_once(
+            repo, option_args, amend, gpg_sign, gpg_key_id, allow_empty, no_verify
+        ),
     )
 
 

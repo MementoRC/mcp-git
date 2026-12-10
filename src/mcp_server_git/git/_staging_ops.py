@@ -7,7 +7,9 @@ from pathlib import Path
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
 from ._add_report import describe_add_result, staged_status
+from ._gate_early import add_paths
 from ._lock_retry import READ_ONLY_ENV
+from ._protected_paths import gated_call
 from .error_text import clean_git_error_text
 
 logger = logging.getLogger(__name__)
@@ -53,10 +55,25 @@ def git_add(
         When using patterns, overlapping patterns will stage files only once.
         The count reflects unique files staged, not pattern matches.
     """
+    invalid = _validate_add_options(files, update_only, patterns)
+    if invalid:
+        return invalid
+    return gated_call(
+        repo,
+        lambda: add_paths(repo, files, update_only, patterns, force),
+        lambda: _git_add(repo, files, update_only, patterns, force),
+    )
+
+
+def _git_add(
+    repo: Repo,
+    files: list[str] | None,
+    update_only: bool,
+    patterns: list[str] | None,
+    force: bool,
+) -> str:
+    """Dispatch a validated, gate-checked add request."""
     try:
-        invalid = _validate_add_options(files, update_only, patterns)
-        if invalid:
-            return invalid
         if update_only:
             return _add_tracked_updates(repo)
         if patterns:

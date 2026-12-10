@@ -21,7 +21,7 @@ NON_FAST_FORWARD_STDERR = (
     "error: failed to push some refs to 'github.com:owner/repo.git'"
 )
 
-REFSPEC = "abc123:refs/heads/main"
+REFSPEC = "abc123:refs/heads/topic"
 
 # The pre-fix advice string. Correct when no force was requested, actively
 # misleading when it was.
@@ -83,11 +83,11 @@ def test_refspec_lease_expect_colon_form_passes_through(
         mock_repo,
         refspec=REFSPEC,
         force_with_lease=True,
-        force_with_lease_expect="refs/heads/main:cafebabe",
+        force_with_lease_expect="refs/heads/topic:cafebabe",
     )
 
     args = mock_repo.git.push.call_args.args
-    assert "--force-with-lease=refs/heads/main:cafebabe" in args
+    assert "--force-with-lease=refs/heads/topic:cafebabe" in args
 
 
 def test_refspec_lease_expect_bare_sha_derives_refname_from_refspec_dst(
@@ -103,7 +103,7 @@ def test_refspec_lease_expect_bare_sha_derives_refname_from_refspec_dst(
     )
 
     args = mock_repo.git.push.call_args.args
-    assert "--force-with-lease=refs/heads/main:deadbeef" in args
+    assert "--force-with-lease=refs/heads/topic:deadbeef" in args
 
 
 def test_refspec_without_colon_derives_lease_refname_from_whole_refspec(
@@ -111,13 +111,13 @@ def test_refspec_without_colon_derives_lease_refname_from_whole_refspec(
 ) -> None:
     git_push(
         mock_repo,
-        refspec="main",
+        refspec="topic",
         force_with_lease=True,
         force_with_lease_expect="deadbeef",
     )
 
     args = mock_repo.git.push.call_args.args
-    assert "--force-with-lease=main:deadbeef" in args
+    assert "--force-with-lease=topic:deadbeef" in args
 
 
 def test_refspec_force_composes_with_dry_run(mock_repo: MagicMock) -> None:
@@ -157,7 +157,7 @@ def test_rejection_message_keeps_advice_when_no_force_requested(
     """The original wording is correct in the only case it applies to."""
     _reject(mock_repo)
 
-    result = git_push(mock_repo, branch="main")
+    result = git_push(mock_repo, branch="feature")
 
     assert result.startswith("❌")
     assert ADVICE in result
@@ -168,7 +168,7 @@ def test_rejection_message_drops_advice_when_force_already_set(
 ) -> None:
     _reject(mock_repo)
 
-    result = git_push(mock_repo, branch="main", force=True)
+    result = git_push(mock_repo, branch="feature", force=True)
 
     assert result.startswith("❌")
     assert "non-fast-forward" in result
@@ -180,7 +180,7 @@ def test_rejection_message_drops_advice_when_lease_already_set(
 ) -> None:
     _reject(mock_repo)
 
-    result = git_push(mock_repo, branch="main", force_with_lease=True)
+    result = git_push(mock_repo, branch="feature", force_with_lease=True)
 
     assert result.startswith("❌")
     assert ADVICE not in result

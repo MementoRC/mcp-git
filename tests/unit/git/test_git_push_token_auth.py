@@ -66,7 +66,7 @@ def bare_remote(tmp_path: Path) -> Path:
 
 
 def _make_repo(path: Path, url: str, bare_remote: Path | None) -> git.Repo:
-    repo = git.Repo.init(path, initial_branch="main")
+    repo = git.Repo.init(path, initial_branch="topic")
     with repo.config_writer() as cfg:
         cfg.set_value("user", "name", "Test")
         cfg.set_value("user", "email", "test@example.com")
@@ -109,8 +109,8 @@ def _config_text(repo: git.Repo) -> str:
 
 
 _MODES = {
-    "branch": {"branch": "main"},
-    "refspec": {"refspec": "main:refs/heads/copy"},
+    "branch": {"branch": "topic"},
+    "refspec": {"refspec": "topic:refs/heads/copy"},
     "delete": {"branch": "feature", "delete": True},
 }
 
@@ -119,7 +119,7 @@ _MODES = {
 def test_git_push_passes_grant_not_token_when_github_https_push_uses_path(
     work_repo: git.Repo, git_calls: Calls, mode: str
 ) -> None:
-    work_repo.git.push("origin", "main:feature")
+    work_repo.git.push("origin", "topic:feature")
     git_calls.clear()
 
     result = git_push(work_repo, **_MODES[mode])
@@ -138,8 +138,8 @@ def test_git_push_returns_env_source_note_when_token_from_environment(
 ) -> None:
     result = git_push(work_repo)
 
-    assert result == "✅ Successfully pushed main to origin" + ENV_NOTE
-    assert [h.name for h in git.Repo(bare_remote).heads] == ["main"]
+    assert result == "✅ Successfully pushed topic to origin" + ENV_NOTE
+    assert [h.name for h in git.Repo(bare_remote).heads] == ["topic"]
 
 
 def test_git_push_uses_system_git_when_token_only_in_repo_dotenv(
@@ -206,7 +206,7 @@ def test_git_push_omits_helper_override_when_remote_is_not_github_https(
 
     result = git_push(repo)
 
-    assert result == "✅ Successfully pushed main to origin"
+    assert result == "✅ Successfully pushed topic to origin"
     argv, env = _push_call(git_calls)
     assert not any(arg.startswith("credential.helper") for arg in argv)
     assert env is None
@@ -222,7 +222,7 @@ def test_git_push_applies_override_when_only_pushurl_is_github_https(
 
     assert result.endswith(ENV_NOTE)
     assert set(_push_call(git_calls)[1] or {}) == GRANT_KEYS
-    assert [h.name for h in git.Repo(bare_remote).heads] == ["main"]
+    assert [h.name for h in git.Repo(bare_remote).heads] == ["topic"]
 
 
 def test_git_push_omits_override_when_pushurl_is_not_github_https(
@@ -232,16 +232,16 @@ def test_git_push_omits_override_when_pushurl_is_not_github_https(
 
     result = git_push(work_repo)
 
-    assert result == "✅ Successfully pushed main to origin"
+    assert result == "✅ Successfully pushed topic to origin"
     assert _push_call(git_calls)[1] is None
 
 
 def test_git_push_applies_override_when_remote_argument_is_github_url(
     work_repo: git.Repo, git_calls: Calls
 ) -> None:
-    result = git_push(work_repo, remote=GITHUB_URL, branch="main")
+    result = git_push(work_repo, remote=GITHUB_URL, branch="topic")
 
-    assert result == f"✅ Successfully pushed main to {GITHUB_URL}" + ENV_NOTE
+    assert result == f"✅ Successfully pushed topic to {GITHUB_URL}" + ENV_NOTE
     assert set(_push_call(git_calls)[1] or {}) == GRANT_KEYS
 
 

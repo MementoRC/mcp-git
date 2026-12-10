@@ -9,6 +9,8 @@ import re
 
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
+from ._gate_early import pathspec_paths
+from ._protected_paths import gated_call
 from ._ref_validation import DANGEROUS_CHARS
 from ._ref_validation import validate_ref as _validate_ref
 from .error_text import clean_git_error_text
@@ -54,6 +56,17 @@ def git_restore(
         if error:
             return fail(error)
 
+    # Only a restore from another source can bring in foreign content; a plain
+    # restore moves files toward the index or HEAD.
+    return gated_call(
+        repo,
+        lambda: pathspec_paths(repo, files) if source else [],
+        lambda: _git_restore(repo, files, staged, source),
+    )
+
+
+def _git_restore(repo: Repo, files: list[str], staged: bool, source: str | None) -> str:
+    """Run a validated, gate-checked ``git restore``."""
     try:
         args = []
         if staged:
@@ -427,7 +440,13 @@ def git_rm(
     file, error = _validate_rm_path(file)
     if error:
         return error
+    return gated_call(
+        repo, lambda: [file], lambda: _git_rm(repo, file, cached, dry_run)
+    )
 
+
+def _git_rm(repo: Repo, file: str, cached: bool, dry_run: bool) -> str:
+    """Run a validated, gate-checked ``git rm``."""
     try:
         args = []
         if cached:

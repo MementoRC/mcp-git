@@ -244,7 +244,7 @@ async def test_git_push_reports_app_identity_when_push_url_is_rewritten_locally(
     monkeypatch.setenv("MCP_GIT_IDENTITIES", str(cfg))
     bare = tmp_path / "remote.git"
     git.Repo.init(bare, bare=True)
-    repo = git.Repo.init(tmp_path / "work", initial_branch="main")
+    repo = git.Repo.init(tmp_path / "work", initial_branch="topic")
     with repo.config_writer() as writer:
         writer.set_value("user", "name", "T")
         writer.set_value("user", "email", "t@example.com")
@@ -260,4 +260,4 @@ async def test_git_push_reports_app_identity_when_push_url_is_rewritten_locally(
 
     assert result.startswith("✅"), result
     assert "identity: app-bot" in result
-    assert [h.name for h in git.Repo(bare).heads] == ["main"]
+    assert [h.name for h in git.Repo(bare).heads] == ["topic"]

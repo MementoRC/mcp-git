@@ -1,8 +1,9 @@
 """Agents never merge on oracle-gated repos (board oracle-git-configuration seq 68).
 
-A repo is *gated* when it is listed in ``[policy] gated_repos`` or has an
-ACTIVE ruleset whose name is in ``[policy] gated_ruleset_names`` (default
-``oracle-ruleset``). On a gated repo every merge route is refused, whatever
+A repo is *gated* when it is in the effective gated set (identities.toml
+``[policy] gated_repos`` ∪ policy.toml ``[gated] repos`` ∪ detected.toml) or has
+an ACTIVE ruleset named in either config's ruleset names (default
+``oracle-ruleset``); auto-detected repos are recorded in detected.toml. On a gated repo every merge route is refused, whatever
 the identity and whatever ``strict`` says; the owner merges by hand.
 
 Enforced at two layers, like :mod:`owner_ops`:
@@ -24,12 +25,12 @@ from typing import Any
 
 import aiohttp
 
+from .agent_gate import EffectiveGate, effective_gate, record_detected
 from .app_api import api_base_url
 from .broker import resolve
 from .config import IdentityError
 from .context import current_target
 from .merge_routes import gh_merge_route, graphql_merge_field, rest_merge_slug
-from .policy import Policy, gate_policy
 from .refusal import GATED_REPO_MERGE_REFUSED, IdentityRefused
 
 logger = logging.getLogger(__name__)
@@ -158,17 +159,20 @@ async def _auto_detected(slug: str, token: str | None) -> bool:
             active = active | newer[1]
         else:
             _cache[key] = (time.monotonic() + CACHE_TTL_S, active, started)
-    return bool(active & _gate_policy(slug).gated_ruleset_names)
+    gated = bool(active & _gate_policy(slug).gated_ruleset_names)
+    if gated:
+        record_detected(slug)
+    return gated
 
 
-def _gate_policy(slug: str | None) -> Policy:
-    """The live policy; an unreadable reload refuses (never the startup copy)."""
+def _gate_policy(slug: str | None) -> EffectiveGate:
+    """The live effective gate set; an unreadable policy refuses (fail closed)."""
     try:
-        return gate_policy()
-    except IdentityError as exc:
+        return effective_gate()
+    except IdentityError as exc:  # includes AgentGatePolicyError
         raise _refusal(
             slug,
-            f"The identity policy is unreadable ({exc}); merges are refused until "
+            f"A gate policy is unreadable ({exc}); merges are refused until "
             f"it is fixed. {GATED_MERGE_HINT}",
         ) from exc
 

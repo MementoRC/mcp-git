@@ -1,0 +1,122 @@
+"""Protected-path checks from the owner's ``policy.toml`` ``[[protected]]`` rules.
+
+``mode = "deny"`` refuses with ``PROTECTED_PATH_REFUSED``; ``mode = "flag"``
+allows the operation but appends a warning line to its result and logs at
+WARNING. Everything fails closed: an unreadable ``policy.toml`` refuses, and so
+does an unresolvable repo slug once any ``[[protected]]`` rule exists. With no
+rules the check returns before it touches the repository.
+"""
+
+import logging
+from collections.abc import Callable, Iterable
+
+from ..identity.agent_gate import (
+    AgentGatePolicyError,
+    ProtectedRule,
+    matches_any,
+    normalize_repo_path,
+    shared_policy,
+)
+from ..identity.refusal import PROTECTED_PATH_REFUSED, IdentityRefused
+from ..utils.git_import import GitCommandError, Repo
+from ..utils.tool_failure import ToolFailure
+from ._gate_slug import repo_slug
+from ._lock_retry import READ_ONLY_ENV
+from .error_text import clean_git_error_text
+
+logger = logging.getLogger(__name__)
+
+__all__ = ["check_paths", "gated_call", "staged_paths"]
+
+_SHOWN = 10
+_BREAK_GLASS = (
+    "Break-glass is the owner's: edit agent-gate policy.toml by hand "
+    "(board oracle-git-configuration). Agents cannot change it."
+)
+
+
+def _refusal(slug: str | None, hint: str) -> IdentityRefused:
+    return IdentityRefused(PROTECTED_PATH_REFUSED, slug, None, hint)
+
+
+def _rules_for(repo: Repo) -> tuple[str | None, list[ProtectedRule]]:
+    try:
+        protected = shared_policy().protected
+    except AgentGatePolicyError as exc:
+        raise _refusal(None, f"{exc}; path checks refuse until it is fixed") from exc
+    if not protected:
+        return None, []
+    slug = repo_slug(repo)
+    if slug is None:
+        raise _refusal(
+            None,
+            "agent-gate cannot resolve this repository's owner/repo from its "
+            "remotes, so protected-path checks refuse (fail closed)",
+        )
+    return slug, [r for r in protected if r.repo == slug.lower()]
+
+
+def _hits(rules: list[ProtectedRule], mode: str, paths: list[str]) -> list[str]:
+    selected = [r for r in rules if r.mode == mode]
+    return [p for p in paths if any(matches_any(r.patterns, p) for r in selected)]
+
+
+def _deny_text(hits: list[str]) -> str:
+    shown = ", ".join(hits[:_SHOWN])
+    more = f" (and {len(hits) - _SHOWN} more)" if len(hits) > _SHOWN else ""
+    return (
+        f"{len(hits)} protected path(s) matched: {shown}{more}. "
+        f"Agents may not change them. {_BREAK_GLASS}"
+    )
+
+
+def check_paths(repo: Repo, paths_fn: Callable[[], Iterable[str]]) -> list[str]:
+    """Warning lines for ``flag`` matches; raises on a ``deny`` match.
+
+    *paths_fn* runs only when a rule applies to this repository.
+
+    Raises:
+        IdentityRefused: ``PROTECTED_PATH_REFUSED``.
+    """
+    slug, rules = _rules_for(repo)
+    if not rules:
+        return []
+    paths = sorted({p for p in map(normalize_repo_path, paths_fn()) if p})
+    if denied := _hits(rules, "deny", paths):
+        raise _refusal(slug, _deny_text(denied))
+    if flagged := _hits(rules, "flag", paths):
+        shown = ", ".join(flagged[:_SHOWN])
+        logger.warning("Flagged protected path(s) in %s: %s", slug, shown)
+        return [f"⚠️  Flagged: {len(flagged)} protected path(s) touched ({shown})"]
+    return []
+
+
+def gated_call(
+    repo: Repo, paths_fn: Callable[[], Iterable[str]], run: Callable[[], str]
+) -> str:
+    """Run *run* after the protected-path check; append any flag warnings."""
+    try:
+        warnings = check_paths(repo, paths_fn)
+    except IdentityRefused as refusal:
+        return refusal.as_failure()
+    result = run()
+    if warnings and not isinstance(result, ToolFailure):
+        return "\n".join([result, *warnings])
+    return result
+
+
+def staged_paths(repo: Repo, amend: bool = False) -> list[str]:
+    """Paths the next commit changes: renames count both sides, deletions too.
+
+    With *amend* the diff is against ``HEAD^``. When no diff base exists (an
+    unborn branch, a root commit) every staged path is returned.
+    """
+    args = ["--cached", "--no-renames", "--name-only", "-z"]
+    if amend:
+        args.append("HEAD^")
+    try:
+        out = repo.git.diff(*args, env=READ_ONLY_ENV)
+    except GitCommandError as exc:  # no diff base: list the whole index instead
+        logger.debug("staged diff: %s", clean_git_error_text(exc.stderr, "stderr"))
+        out = repo.git.ls_files("--cached", "-z")
+    return [p for p in str(out).split("\0") if p]

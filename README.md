@@ -324,6 +324,42 @@ The server signs a short-lived App JWT, finds the installation, and mints an ins
 
 **Limits**: tag, merge, cherry-pick and rebase commits still use the default identity.
 
+### Agent gate (shared policy, protected paths, protected branches)
+
+Files live in `~/.config/agent-gate/` (override with `MCP_GIT_AGENT_GATE_DIR`):
+
+| File | Written by | mcp-git |
+|------|-----------|---------|
+| `policy.toml` | the **owner, by hand** | reads only (mtime reload); never writes it |
+| `detected.toml` | **mcp-git only**, atomically (temp file + `os.replace`, file 0600, dir 0700) | add-only: repos found by the active-ruleset auto-detect, each with `detected_at` (UTC) |
+
+```toml
+# policy.toml (schema v1)
+version = 1
+[gated]
+repos = ["owner/repo"]
+ruleset_names = ["oracle-ruleset"]
+
+[[protected]]
+repo = "owner/repo"
+mode = "deny"            # "deny" refuses; "flag" allows with a warning line + WARNING log
+paths = [".github/workflows/**", "CODEOWNERS", "**/secrets/*.yml"]
+```
+
+**Effective gated set** (merge refusal): `identities.toml [policy] gated_repos` ∪ `policy.toml [gated].repos` ∪ `detected.toml` ∪ the live auto-detect; ruleset names are the union of both configs' lists. When auto-detect finds a gated repo it is recorded in `detected.toml`.
+
+**Protected paths**: `git_commit` inspects the *staged* tree (`git diff --cached --name-only -z --no-renames`: renames count both sides, deletions included; `--amend` diffs against `HEAD^`) against the `[[protected]]` rules for the repo's slug. A `deny` match returns `PROTECTED_PATH_REFUSED` (up to 10 paths plus the count). The same check gives early feedback on `git_add`, `git_rm`, `git_restore` (with `source`), `git_apply` and `git_stash_pop`. There are no allow/exemption rules.
+
+**Globs** are gitignore-style, repo-relative POSIX paths, anchored at the repo root: `*`, `?` and `[...]` never cross `/`; `**` as a whole segment matches any number of directories (`a/**/b`, `**/x`, `a/**`); a pattern matching a directory covers everything beneath it; `!` negation is rejected. Use `**/name` to match at any depth.
+
+**Repo slug**: from `origin`, else the branch's push remote; https, `ssh://` and scp-like URLs and `insteadOf` rewrites are handled, and a linked worktree resolves through its common dir.
+
+**Fail closed**: a `policy.toml` that fails to parse, has unknown keys or wrong types makes every gated/protected decision refuse with "agent-gate policy unreadable" (a missing file means no shared rules). If the slug cannot be resolved while any `[[protected]]` rule exists, protected checks refuse. A missing, empty or truncated `detected.toml` is "no change": the last good set stays in memory and nothing is ungated.
+
+**Break-glass** is the owner's: edit `policy.toml` by hand (board `oracle-git-configuration`). Agents cannot change it.
+
+**No direct push to `development` or `main`** (all repos, all identities): `git_push` returns `PROTECTED_BRANCH_PUSH_REFUSED` for an explicit branch, any refspec (`src:dst`, `+src:dst`, `HEAD:main`, `:main`), `delete=True`, force variants, wildcard destinations that can match, option-like targets such as `--all`/`--mirror`, and a bare push from a local `main`/`development`. Open a PR to `development` (development PRs to `main`).
+
 ### Usage with Claude Desktop
 
 Add this to your `claude_desktop_config.json`:
