@@ -26,7 +26,14 @@ from .error_text import clean_git_error_text
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["check_paths", "gated_call", "staged_paths"]
+__all__ = [
+    "check_paths",
+    "check_pull",
+    "gated_call",
+    "rule_slugs",
+    "staged_paths",
+    "touches_protected",
+]
 
 _SHOWN = 10
 _BREAK_GLASS = (
@@ -83,13 +90,48 @@ def check_paths(repo: Repo, paths_fn: Callable[[], Iterable[str]]) -> list[str]:
     slug, rules = _rules_for(repo)
     if not rules:
         return []
-    paths = sorted({p for p in map(normalize_repo_path, paths_fn()) if p})
+    raw = paths_fn()
+    paths = sorted({p for p in map(normalize_repo_path, raw) if p})
     if denied := _hits(rules, "deny", paths):
-        raise _refusal(slug, _deny_text(denied))
+        # A path list may carry a ``hint`` attribute (e.g. reviewed lookup failed).
+        extra = getattr(raw, "hint", "")
+        raise _refusal(slug, f"{_deny_text(denied)} {extra}".strip())
     if flagged := _hits(rules, "flag", paths):
         shown = ", ".join(flagged[:_SHOWN])
         logger.warning("Flagged protected path(s) in %s: %s", slug, shown)
         return [f"⚠️  Flagged: {len(flagged)} protected path(s) touched ({shown})"]
+    return []
+
+
+def rule_slugs(repo: Repo) -> list[str]:
+    """Policy slugs of the ``[[protected]]`` rules that apply to *repo*."""
+    return sorted({r.repo for r in _rules_for(repo)[1]})
+
+
+def touches_protected(repo: Repo, paths: Iterable[str]) -> bool:
+    """Whether any of *paths* matches a rule (deny or flag) that applies to *repo*."""
+    rules = _rules_for(repo)[1]
+    normalized = (normalize_repo_path(p) for p in paths)
+    return any(matches_any(rule.patterns, p) for p in normalized if p for rule in rules)
+
+
+_PULL_UNCHECKED = "git_pull is not checked"
+
+
+def check_pull(repo: Repo) -> list[str]:
+    """Gate for ``git_pull``, which brings in paths that cannot be checked first.
+
+    Raises:
+        IdentityRefused: a ``deny`` rule applies to this repository.
+    """
+    slug, rules = _rules_for(repo)
+    if any(r.mode == "deny" for r in rules):
+        raise _refusal(
+            slug, f"{_PULL_UNCHECKED}; use git_fetch then git_merge or git_rebase"
+        )
+    if rules:
+        logger.warning("git_pull in %s: pulled paths were not checked", slug)
+        return [f"⚠️  Flagged: {_PULL_UNCHECKED}; the pulled paths were not checked"]
     return []
 
 

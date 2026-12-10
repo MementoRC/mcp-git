@@ -5,6 +5,7 @@ from pathlib import Path
 from ..identity.refusal import IdentityRefused
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
+from ._protected_paths import check_pull
 from ._push_ops import git_push
 from ._transport_auth import (
     remote_transport_auth,
@@ -35,6 +36,7 @@ def git_pull(
 ) -> str:
     """Pull changes from remote repository (``ff_only`` = ``--ff-only``)"""
     try:
+        warnings = check_pull(repo)
         # Get current branch if not specified
         if not branch:
             try:
@@ -47,7 +49,9 @@ def git_pull(
         with transport_env(remote_transport_auth(repo, remote)) as extra:
             result = repo.git.pull(*flags, remote, branch, **extra)
 
-        return f"✅ Successfully pulled from {remote}/{branch}\n{result}"
+        return "\n".join(
+            [f"✅ Successfully pulled from {remote}/{branch}\n{result}", *warnings]
+        )
 
     except IdentityRefused as refusal:
         return refusal.as_failure()

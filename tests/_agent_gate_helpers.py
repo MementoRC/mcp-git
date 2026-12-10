@@ -4,6 +4,7 @@ from pathlib import Path
 
 from git import Repo
 
+from mcp_server_git.git import _reviewed_refs as reviewed_refs
 from mcp_server_git.identity.agent_gate import policy_path
 
 SLUG_URL = "https://github.com/acme/widget.git"
@@ -45,6 +46,22 @@ def make_repo(path: Path, url: str | None = SLUG_URL, branch: str = "feature") -
     if url:
         repo.create_remote("origin", url)
     return repo
+
+
+def install_github(tmp_path: Path, monkeypatch) -> Path:
+    """Model GitHub as a local bare repo: the reviewed-tip lookup reads it."""
+    bare = tmp_path / "github.git"
+    Repo.init(bare, bare=True)
+    monkeypatch.setattr(reviewed_refs, "_github_url", lambda slug: str(bare))
+    return bare
+
+
+def publish(repo: Repo, sha: str, branch: str = "development") -> None:
+    """Put *sha* on the "GitHub" bare repo's *branch* and mirror it locally."""
+    repo.git.push(
+        reviewed_refs._github_url("acme/widget"), f"+{sha}:refs/heads/{branch}"
+    )
+    repo.git.update_ref(f"refs/remotes/origin/{branch}", sha)
 
 
 def staged(repo: Repo) -> list[str]:
