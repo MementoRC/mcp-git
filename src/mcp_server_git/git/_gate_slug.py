@@ -16,7 +16,7 @@ from .error_text import clean_git_error_text
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["repo_slug"]
+__all__ = ["repo_slug", "repo_slugs"]
 
 
 def _config_values(repo: Repo, key: str) -> list[str]:
@@ -56,11 +56,24 @@ def _candidate_urls(repo: Repo, remote: str) -> list[str]:
     ]
 
 
-def repo_slug(repo: Repo) -> str | None:
-    """``owner/repo`` (as written in the remote URL) or None when unresolvable."""
-    for remote in _remote_names(repo):
+def repo_slugs(repo: Repo) -> list[str]:
+    """Every distinct ``owner/repo`` any candidate remote resolves to, in order.
+
+    The gate checks them all: re-pointing ``origin`` at another repository
+    must not hide the slug a second remote still carries.
+    """
+    names = _remote_names(repo)
+    names += [r.name for r in repo.remotes if r.name not in names]
+    slugs: list[str] = []
+    for remote in names:
         for url in _candidate_urls(repo, remote):
             slug = slug_from_url(url)
-            if slug:
-                return slug
-    return None
+            if slug and slug.lower() not in (s.lower() for s in slugs):
+                slugs.append(slug)
+    return slugs
+
+
+def repo_slug(repo: Repo) -> str | None:
+    """``owner/repo`` (as written in the remote URL) or None when unresolvable."""
+    slugs = repo_slugs(repo)
+    return slugs[0] if slugs else None

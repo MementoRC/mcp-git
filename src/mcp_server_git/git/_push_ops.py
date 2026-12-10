@@ -431,7 +431,7 @@ def git_push(
                 return fail("❌ No active branch found and no branch specified")
         # Before any transport (token, system git, plain): nobody pushes to
         # main/development, whatever the identity or force flags.
-        refuse_protected_push(branch, refspec, lambda: _active_branch(repo))
+        refuse_protected_push(branch, refspec, lambda: _active_branch(repo), remote)
 
         url = configured_push_url(repo, remote)
         auth = push_transport_auth(repo, remote, url)

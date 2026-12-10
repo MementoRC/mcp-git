@@ -48,10 +48,17 @@ def add_paths(
     return found + list(files or [])
 
 
-def pathspec_paths(repo: Repo, pathspecs: list[str]) -> list[str]:
-    """The pathspecs themselves plus the tracked files they expand to."""
+def pathspec_paths(
+    repo: Repo, pathspecs: list[str], source: str | None = None
+) -> list[str]:
+    """The pathspecs themselves plus the tracked files they expand to.
+
+    With *source* the expansion also covers that tree (``--with-tree``), so a
+    file present only in the restore source is found.
+    """
     try:
-        out = repo.git.ls_files("-z", "--", *pathspecs)
+        extra = [f"--with-tree={source}"] if source else []
+        out = repo.git.ls_files("-z", *extra, "--", *pathspecs)
     except GitCommandError as exc:
         logger.debug("ls-files: %s", clean_git_error_text(exc.stderr, "stderr"))
         return list(pathspecs)

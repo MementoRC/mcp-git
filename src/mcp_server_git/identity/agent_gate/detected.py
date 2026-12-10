@@ -14,8 +14,16 @@ import re
 import tempfile
 import threading
 import tomllib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX
+    fcntl = None  # type: ignore[assignment]
 
 from .paths import detected_path
 
@@ -27,6 +35,12 @@ _SLUG = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 _lock = threading.RLock()
 _known: dict[str, str] = {}  # slug (lower) -> detected_at (UTC ISO)
 _seen: tuple[str, int, int] | None = None
+_unsaved = False  # a known slug that could not be written yet
+
+
+def _seen_reset() -> None:
+    global _seen
+    _seen = None
 
 
 def _parse(text: str) -> dict[str, str]:
@@ -79,10 +93,34 @@ def _render() -> str:
     return "\n".join(lines) + "\n"
 
 
+def _secure_dir(directory: Path) -> None:
+    """Create *directory* 0700, or tighten an existing one we own to 0700."""
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = directory.stat()
+    if info.st_mode & 0o077 and info.st_uid == os.geteuid():
+        directory.chmod(0o700)
+
+
+@contextmanager
+def _process_lock() -> Iterator[None]:
+    """Serialise read-merge-write across processes (best effort off POSIX)."""
+    if fcntl is None:
+        yield
+        return
+    directory = detected_path().parent
+    _secure_dir(directory)
+    fd = os.open(directory / ".detected.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)  # closing releases the flock
+
+
 def _write() -> None:
     global _seen
     path = detected_path()
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _secure_dir(path.parent)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".detected-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -113,20 +151,30 @@ def record_detected(slug: str) -> None:
     slug = slug.strip().lower()
     if not _SLUG.match(slug):
         return
+    global _unsaved
     with _lock:
         _refresh()
-        if slug in _known:
+        if slug in _known and not _unsaved:
             return
-        _known[slug] = datetime.now(UTC).isoformat(timespec="seconds")
         try:
-            _write()
+            with _process_lock():
+                _seen_reset()  # another process may have written since _refresh
+                _refresh()
+                if slug not in _known:
+                    _known[slug] = datetime.now(UTC).isoformat(timespec="seconds")
+                    _unsaved = True
+                _write()
+                _unsaved = False
         except OSError as exc:
+            # The slug stays gated in memory (never ungate); the next call retries.
+            _unsaved = True
             logger.warning("Could not record %s in detected.toml: %s", slug, exc)
 
 
 def reset_detected() -> None:
     """Forget the in-memory set (tests only)."""
-    global _seen
+    global _seen, _unsaved
     with _lock:
         _known.clear()
         _seen = None
+        _unsaved = False

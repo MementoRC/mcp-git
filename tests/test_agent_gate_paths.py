@@ -262,6 +262,8 @@ def test_git_rm_refuses_when_file_is_protected(repo):
 def test_git_rm_removes_when_file_is_unprotected(repo):
     protect()
     assert "Removed" in git_rm(repo, "plain.txt")
+    assert staged(repo) == ["plain.txt"]
+    assert not _path(repo, "plain.txt").exists()
 
 
 def test_git_restore_refuses_when_source_brings_in_protected_path(repo):
@@ -270,10 +272,41 @@ def test_git_restore_refuses_when_source_brings_in_protected_path(repo):
     _assert_refused(result, "docs/locked/keep.txt")
 
 
+def test_git_restore_refuses_when_protected_file_exists_only_in_source(repo):
+    _touch(repo, "docs/locked/gone.txt", "old\n")
+    commit_all(repo, "adds gone.txt")
+    repo.git.rm("-q", "docs/locked/gone.txt")  # absent from index and tree
+    protect()
+    result = git_restore(repo, ["docs/locked/g*"], source="HEAD")
+    _assert_refused(result, "docs/locked/gone.txt")
+    assert not _path(repo, "docs/locked/gone.txt").exists()
+
+
 def test_git_restore_unprotected_path_restores_when_source_is_given(repo):
     protect()
     _touch(repo, "plain.txt", "changed\n")
     assert "Restored 1" in git_restore(repo, ["plain.txt"], source="HEAD")
+    assert _path(repo, "plain.txt").read_text() == "plain\n"
+
+
+def test_git_commit_refuses_when_root_amend_deletes_protected_path(tmp_path, committed):
+    repo = make_repo(tmp_path / "w")  # one root commit holding docs/locked/keep.txt
+    protect()
+    repo.git.rm("docs/locked/keep.txt")
+    _assert_refused(git_commit(repo, message="m", amend=True), "docs/locked/keep.txt")
+    assert committed == []
+
+
+def test_git_commit_refuses_when_another_remote_still_names_protected_repo(
+    repo, committed
+):
+    repo.create_remote("upstream", "https://github.com/acme/widget.git")
+    repo.git.remote("set-url", "origin", "https://github.com/other/thing.git")
+    protect()
+    _touch(repo, LOCKED)
+    repo.git.add("-A")
+    _assert_refused(git_commit(repo, message="m"), LOCKED)
+    assert committed == []
 
 
 PATCH = """diff --git a/docs/locked/new.txt b/docs/locked/new.txt
@@ -305,6 +338,7 @@ def test_git_apply_applies_when_patch_touches_unprotected_path_only(repo):
     protect()
     patch = PATCH.replace("docs/locked/new.txt", "free.txt")
     assert "Applied patch" in git_apply(repo, patch_text=patch)
+    assert _path(repo, "free.txt").read_text() == "hi\n"
 
 
 def test_git_stash_pop_refuses_when_stash_holds_protected_path(repo):

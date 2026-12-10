@@ -51,7 +51,10 @@ def _hits_protected(dst: str) -> bool:
 
 
 def refuse_protected_push(
-    branch: str | None, refspec: str | None, active: Callable[[], str | None]
+    branch: str | None,
+    refspec: str | None,
+    active: Callable[[], str | None],
+    remote: str | None = None,
 ) -> None:
     """Refuse a push whose destination is ``main`` or ``development``.
 
@@ -61,6 +64,13 @@ def refuse_protected_push(
     Raises:
         IdentityRefused: ``PROTECTED_BRANCH_PUSH_REFUSED``.
     """
+    if remote is not None and remote.lstrip().startswith("-"):
+        raise IdentityRefused(
+            PROTECTED_BRANCH_PUSH_REFUSED,
+            remote,
+            None,
+            f"Option-like remotes (--all, --mirror) are refused. {PUSH_REFUSAL_HINT}",
+        )
     spec = refspec if refspec is not None else (branch or active())
     if spec is None:
         return
@@ -70,6 +80,15 @@ def refuse_protected_push(
             spec,
             None,
             f"Option-like push targets are refused. {PUSH_REFUSAL_HINT}",
+        )
+    if spec.strip().removeprefix("+").endswith(":"):
+        # ":" / "+:" / "src:" - git's "matching branches" shape pushes every
+        # same-named branch, main and development included.
+        raise IdentityRefused(
+            PROTECTED_BRANCH_PUSH_REFUSED,
+            spec,
+            None,
+            f"Matching-branches refspecs are refused. {PUSH_REFUSAL_HINT}",
         )
     dst = _destination(spec, active)
     if dst is not None and _hits_protected(dst):

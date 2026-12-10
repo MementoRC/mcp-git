@@ -20,7 +20,7 @@ from ..identity.agent_gate import (
 from ..identity.refusal import PROTECTED_PATH_REFUSED, IdentityRefused
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import ToolFailure
-from ._gate_slug import repo_slug
+from ._gate_slug import repo_slugs
 from ._lock_retry import READ_ONLY_ENV
 from .error_text import clean_git_error_text
 
@@ -46,14 +46,16 @@ def _rules_for(repo: Repo) -> tuple[str | None, list[ProtectedRule]]:
         raise _refusal(None, f"{exc}; path checks refuse until it is fixed") from exc
     if not protected:
         return None, []
-    slug = repo_slug(repo)
+    slugs = repo_slugs(repo)
+    slug = slugs[0] if slugs else None
     if slug is None:
         raise _refusal(
             None,
             "agent-gate cannot resolve this repository's owner/repo from its "
             "remotes, so protected-path checks refuse (fail closed)",
         )
-    return slug, [r for r in protected if r.repo == slug.lower()]
+    lowered = {s.lower() for s in slugs}
+    return slug, [r for r in protected if r.repo in lowered]
 
 
 def _hits(rules: list[ProtectedRule], mode: str, paths: list[str]) -> list[str]:
@@ -119,4 +121,16 @@ def staged_paths(repo: Repo, amend: bool = False) -> list[str]:
     except GitCommandError as exc:  # no diff base: list the whole index instead
         logger.debug("staged diff: %s", clean_git_error_text(exc.stderr, "stderr"))
         out = repo.git.ls_files("--cached", "-z")
+        out += "\0" + _head_tree_paths(repo, amend)
     return [p for p in str(out).split("\0") if p]
+
+
+def _head_tree_paths(repo: Repo, amend: bool) -> str:
+    """Paths in HEAD's tree (root amend: a staged deletion is absent from the index)."""
+    if not amend:
+        return ""
+    try:
+        return str(repo.git.ls_tree("-r", "--name-only", "-z", "HEAD"))
+    except GitCommandError as exc:  # unborn branch: nothing in HEAD
+        logger.debug("ls-tree HEAD: %s", clean_git_error_text(exc.stderr, "stderr"))
+        return ""

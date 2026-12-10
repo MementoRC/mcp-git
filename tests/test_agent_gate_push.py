@@ -115,21 +115,42 @@ def test_git_push_pushes_own_branch_when_bare_push_tracks_upstream_main(repo, re
 
 
 @pytest.mark.parametrize(
-    "kwargs",
+    ("kwargs", "ref"),
     [
-        {"branch": "feature"},
-        {"branch": "feature", "force_with_lease": True},
-        {"branch": "feature", "set_upstream": True},
-        {"branch": "HEAD"},
-        {"refspec": "HEAD:feature"},
-        {"refspec": "feature:refs/heads/mainline"},
-        {"refspec": "feature:maintenance"},
+        ({"branch": "feature"}, "refs/heads/feature"),
+        ({"branch": "feature", "force_with_lease": True}, "refs/heads/feature"),
+        ({"branch": "feature", "set_upstream": True}, "refs/heads/feature"),
+        ({"branch": "HEAD"}, "refs/heads/feature"),
+        ({"refspec": "HEAD:feature"}, "refs/heads/feature"),
+        ({"refspec": "feature:refs/heads/mainline"}, "refs/heads/mainline"),
+        ({"refspec": "feature:maintenance"}, "refs/heads/maintenance"),
     ],
 )
-def test_git_push_pushes_when_destination_is_not_protected(repo, remote, kwargs):
+def test_git_push_pushes_when_destination_is_not_protected(repo, remote, kwargs, ref):
     result = git_push(repo, "origin", **kwargs)
     assert not isinstance(result, ToolFailure), result
     assert result.startswith("✅")
+    heads = _heads(remote)
+    assert heads[ref] == repo.git.rev_parse("feature")
+    assert heads["refs/heads/main"] == repo.git.rev_parse("origin/main")
+
+
+@pytest.mark.parametrize("spec", [":", "+:", "feature:"])
+def test_git_push_refuses_when_refspec_is_matching_branches(repo, remote, spec):
+    before = _heads(remote)
+    result = git_push(repo, "origin", refspec=spec)
+    assert isinstance(result, ToolFailure)
+    assert result.startswith(PROTECTED_BRANCH_PUSH_REFUSED)
+    assert _heads(remote) == before
+
+
+@pytest.mark.parametrize("flag", ["--all", "--mirror", "--tags"])
+def test_git_push_refuses_when_remote_is_an_option_like_target(repo, remote, flag):
+    before = _heads(remote)
+    result = git_push(repo, flag, branch="feature")
+    assert isinstance(result, ToolFailure)
+    assert result.startswith(PROTECTED_BRANCH_PUSH_REFUSED)
+    assert _heads(remote) == before
 
 
 def test_git_push_deletes_feature_branch_when_delete_targets_unprotected_branch(

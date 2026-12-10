@@ -124,7 +124,43 @@ def test_record_detected_writes_private_file_when_dir_is_absent():
     assert stat.S_IMODE(gate_dir().stat().st_mode) == 0o700
     text = detected_path().read_text()
     assert re.search(r'\[repos\."acme/widget"\]\ndetected_at = "\d{4}-', text)
-    assert [p.name for p in gate_dir().iterdir()] == ["detected.toml"]
+    names = sorted(p.name for p in gate_dir().iterdir())
+    assert names == [".detected.lock", "detected.toml"]
+
+
+def test_record_detected_tightens_directory_when_it_already_exists_world_open():
+    gate_dir().mkdir(parents=True, mode=0o755, exist_ok=True)
+    gate_dir().chmod(0o755)
+    record_detected("a/one")
+    assert stat.S_IMODE(gate_dir().stat().st_mode) == 0o700
+
+
+def test_record_detected_merges_other_process_entries_when_file_changed_on_disk():
+    record_detected("a/one")
+    # Another process added a/two after this one last read the file.
+    detected_path().write_text(
+        'version = 1\n[repos."a/one"]\ndetected_at = "x"\n'
+        '[repos."a/two"]\ndetected_at = "y"\n'
+    )
+    record_detected("a/three")
+    reset_detected()
+    assert detected_repos() == {"a/one", "a/two", "a/three"}
+
+
+def test_record_detected_keeps_slug_gated_and_retries_when_write_fails(monkeypatch):
+    real_replace = os.replace
+
+    def boom(*_args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", boom)
+    record_detected("a/one")
+    assert detected_repos() == {"a/one"}  # never ungated
+    assert not detected_path().exists()
+    monkeypatch.setattr(os, "replace", real_replace)
+    record_detected("a/one")  # known but unsaved: retried
+    reset_detected()
+    assert detected_repos() == {"a/one"}
 
 
 def test_record_detected_adds_and_never_removes_entries_when_file_is_edited():
@@ -270,4 +306,5 @@ async def test_policy_toml_is_untouched_when_gate_features_run(tmp_path, monkeyp
         _serve_merge(fake, (200, [ORACLE]))
         await github_merge_pr(**REPO, pr_number=3)
     assert (path.read_bytes(), path.stat().st_mtime_ns) == before
-    assert set(os.listdir(gate_dir())) == {"policy.toml", "detected.toml"}
+    names = set(os.listdir(gate_dir()))
+    assert names == {"policy.toml", "detected.toml", ".detected.lock"}

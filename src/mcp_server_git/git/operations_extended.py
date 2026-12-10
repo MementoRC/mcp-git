@@ -60,7 +60,7 @@ def git_restore(
     # restore moves files toward the index or HEAD.
     return gated_call(
         repo,
-        lambda: pathspec_paths(repo, files) if source else [],
+        lambda: pathspec_paths(repo, files, source) if source else [],
         lambda: _git_restore(repo, files, staged, source),
     )
 
