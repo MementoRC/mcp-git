@@ -25,20 +25,36 @@ from unittest.mock import MagicMock
 import pytest
 
 from mcp_server_git.identity.actor_guard import reset_actor_guard
+from mcp_server_git.identity.agent_gate import reset_detected, reset_shared_policy
 from mcp_server_git.identity.merge_gate import reset_gate_cache
 from mcp_server_git.identity.policy import reset_policy
 
+_RESETS = (
+    reset_policy,
+    reset_actor_guard,
+    reset_gate_cache,
+    reset_detected,
+    reset_shared_policy,
+)
+
 
 @pytest.fixture(autouse=True)
-def _reset_identity_policy() -> Generator[None, None, None]:
-    """``[policy] strict`` is pinned per process; unpin it between tests (#362)."""
-    reset_policy()
-    reset_actor_guard()
-    reset_gate_cache()
+def _reset_identity_policy(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> Generator[None, None, None]:
+    """``[policy] strict`` is pinned per process; unpin it between tests (#362).
+
+    Also points the agent-gate directory at an empty temp dir so no test reads
+    or writes the real ``~/.config/agent-gate``.
+    """
+    monkeypatch.setenv(
+        "MCP_GIT_AGENT_GATE_DIR", str(tmp_path_factory.mktemp("agent-gate") / "gate")
+    )
+    for reset in _RESETS:
+        reset()
     yield
-    reset_policy()
-    reset_actor_guard()
-    reset_gate_cache()
+    for reset in _RESETS:
+        reset()
 
 
 # Spelled by concatenation so the repo-wide grep for the forbidden name stays

@@ -25,7 +25,7 @@ def https_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     repo = MagicMock()
     repo.working_dir = str(tmp_path)
-    repo.active_branch.name = "main"
+    repo.active_branch.name = "feature"
     repo.remote.return_value.url = URL
     repo.git.push.return_value = ""
     return repo
@@ -54,13 +54,13 @@ def test_git_push_returns_token_auth_success_when_github_token_set(
     result = git_push(https_repo, set_upstream=True, dry_run=True)
 
     assert result == (
-        "✅ Successfully pushed main to origin (set upstream tracking)"
+        "✅ Successfully pushed feature to origin (set upstream tracking)"
         " (dry-run; no remote state modified)"
         "\n🔐 Authenticated via per-call credential helper"
         " (GITHUB_TOKEN environment variable)"
     )
     push = https_repo.git.push
-    assert push.call_args.args == ("--set-upstream", "origin", "main", "--dry-run")
+    assert push.call_args.args == ("--set-upstream", "origin", "feature", "--dry-run")
     env = push.call_args.kwargs["env"]
     assert set(env) == {ENV_SOCKET, ENV_NONCE}
     assert "tok1234567890" not in "".join(env.values())
@@ -151,7 +151,7 @@ def test_git_push_returns_system_git_success_when_no_token_available(
         result = git_push(https_repo, set_upstream=True, dry_run=True)
 
     assert result == (
-        "✅ Successfully pushed main to origin (set upstream tracking)"
+        "✅ Successfully pushed feature to origin (set upstream tracking)"
         " (dry-run; no remote state modified)\n🔐 Used system git authentication"
     )
     assert run.call_args.args[0] == [
@@ -159,7 +159,7 @@ def test_git_push_returns_system_git_success_when_no_token_available(
         "push",
         "--set-upstream",
         "origin",
-        "main",
+        "feature",
         "--dry-run",
     ]
     https_repo.git.push.assert_not_called()

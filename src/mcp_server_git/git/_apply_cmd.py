@@ -8,6 +8,8 @@ from pathlib import Path
 
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
+from ._gate_early import apply_paths
+from ._protected_paths import gated_call
 from .error_text import clean_git_error_text
 
 __all__ = ["git_apply"]
@@ -67,6 +69,16 @@ def _flags(index: bool, three_way: bool, reverse: bool) -> list[str]:
 
 
 def _apply_patch(
+    repo: Repo, patch: str, flags: list[str], check: bool, index: bool, reverse: bool
+) -> str:
+    return gated_call(
+        repo,
+        lambda: apply_paths(repo, patch, reverse),
+        lambda: _apply_checked(repo, patch, flags, check, index, reverse),
+    )
+
+
+def _apply_checked(
     repo: Repo, patch: str, flags: list[str], check: bool, index: bool, reverse: bool
 ) -> str:
     try:

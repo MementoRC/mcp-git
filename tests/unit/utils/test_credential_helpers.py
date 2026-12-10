@@ -135,7 +135,7 @@ def test_git_push_appends_helper_hint_when_push_cannot_read_username(
     )
     repo = MagicMock()
     repo.working_dir = str(tmp_path)
-    repo.active_branch.name = "main"
+    repo.active_branch.name = "topic"
     repo.remote.return_value.url = "https://gitlab.com/owner/repo.git"
     repo.git.push.side_effect = GitCommandError(
         "push",

@@ -332,7 +332,7 @@ def _pull(repo, url, tmp_path):
 
 
 def _push(repo, url, tmp_path):
-    return git_push(repo, branch="main")
+    return git_push(repo, branch="topic")
 
 
 def _clone(repo, url, tmp_path):

@@ -33,7 +33,7 @@ def _identities(
 def _repo(tmp_path: Path, url: str) -> MagicMock:
     repo = MagicMock()
     repo.working_dir = str(tmp_path)
-    repo.active_branch.name = "main"
+    repo.active_branch.name = "topic"
     repo.remote.return_value.url = url
     repo.git.push.return_value = ""
     return repo

@@ -7,6 +7,7 @@ import subprocess
 from ..identity.env_policy import build_child_env
 from ..utils.git_import import Repo
 from ..utils.tool_failure import fail
+from ._protected_paths import gated_call
 
 logger = logging.getLogger(__name__)
 
@@ -94,8 +95,31 @@ def git_stash_push(
         return fail(f"❌ Stash push error: {str(e)}")
 
 
+def _stash_paths(repo: Repo, stash_id: str | None) -> list[str]:
+    """Paths a stash would restore (tracked changes and untracked files)."""
+    cwd = str(repo.working_dir)
+    ref = stash_id or "stash@{0}"
+    shown = _run_git(["stash", "show", "--name-only", "--no-renames", "-z", ref], cwd)
+    paths = shown.stdout.split("\0") if shown.returncode == 0 else []
+    untracked = _run_git(["ls-tree", "-r", "--name-only", "-z", f"{ref}^3"], cwd)
+    if untracked.returncode == 0:
+        paths.extend(untracked.stdout.split("\0"))
+    return [p for p in paths if p]
+
+
 def git_stash_pop(repo: Repo, stash_id: str | None = None) -> str:
     """Apply and remove a stash"""
+    if repo.working_dir is None or (stash_id and not _STASH_ID_RE.match(stash_id)):
+        return _git_stash_pop(repo, stash_id)  # reports its own error
+    return gated_call(
+        repo,
+        lambda: _stash_paths(repo, stash_id),
+        lambda: _git_stash_pop(repo, stash_id),
+    )
+
+
+def _git_stash_pop(repo: Repo, stash_id: str | None) -> str:
+    """Apply and remove a stash (after the protected-path check)."""
     try:
         if repo.working_dir is None:
             return fail("❌ Stash operation requires a non-bare repository")

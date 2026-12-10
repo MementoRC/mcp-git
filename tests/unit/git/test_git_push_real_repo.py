@@ -29,7 +29,7 @@ def bare_remote(tmp_path: Path) -> Path:
 
 @pytest.fixture()
 def work_repo(tmp_path: Path, bare_remote: Path) -> git.Repo:
-    repo = git.Repo.init(tmp_path / "work", initial_branch="main")
+    repo = git.Repo.init(tmp_path / "work", initial_branch="topic")
     with repo.config_writer() as cfg:
         cfg.set_value("user", "name", "Test")
         cfg.set_value("user", "email", "test@example.com")
@@ -40,13 +40,13 @@ def work_repo(tmp_path: Path, bare_remote: Path) -> git.Repo:
 
 def _diverge(work_repo: git.Repo, bare_remote: Path, tmp_path: Path) -> None:
     """Push a commit to the remote from another clone, then fetch it here."""
-    work_repo.git.push("origin", "main")
-    other = git.Repo.clone_from(str(bare_remote), tmp_path / "other", branch="main")
+    work_repo.git.push("origin", "topic")
+    other = git.Repo.clone_from(str(bare_remote), tmp_path / "other", branch="topic")
     with other.config_writer() as cfg:
         cfg.set_value("user", "name", "Other")
         cfg.set_value("user", "email", "other@example.com")
     _commit(other, "other.txt")
-    other.git.push("origin", "main")
+    other.git.push("origin", "topic")
     work_repo.git.fetch("origin")
     _commit(work_repo, "local.txt")
 
@@ -56,7 +56,7 @@ def test_git_push_returns_success_when_remote_accepts_branch(
 ) -> None:
     result = git_push(work_repo)
 
-    assert result == "✅ Successfully pushed main to origin"
+    assert result == "✅ Successfully pushed topic to origin"
 
 
 def test_git_push_returns_upstream_suffix_when_set_upstream_requested(
@@ -64,7 +64,7 @@ def test_git_push_returns_upstream_suffix_when_set_upstream_requested(
 ) -> None:
     result = git_push(work_repo, set_upstream=True)
 
-    assert result == "✅ Successfully pushed main to origin (set upstream tracking)"
+    assert result == "✅ Successfully pushed topic to origin (set upstream tracking)"
 
 
 def test_git_push_returns_dry_run_suffix_when_dry_run_requested(
@@ -73,7 +73,7 @@ def test_git_push_returns_dry_run_suffix_when_dry_run_requested(
     result = git_push(work_repo, dry_run=True)
 
     assert result == (
-        "✅ Successfully pushed main to origin (dry-run; no remote state modified)"
+        "✅ Successfully pushed topic to origin (dry-run; no remote state modified)"
     )
     assert git.Repo(bare_remote).heads == []
 
@@ -84,7 +84,7 @@ def test_git_push_returns_all_suffixes_when_upstream_and_dry_run_requested(
     result = git_push(work_repo, set_upstream=True, dry_run=True)
 
     assert result == (
-        "✅ Successfully pushed main to origin (set upstream tracking)"
+        "✅ Successfully pushed topic to origin (set upstream tracking)"
         " (dry-run; no remote state modified)"
     )
 
