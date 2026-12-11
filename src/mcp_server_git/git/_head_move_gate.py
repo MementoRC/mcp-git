@@ -51,7 +51,9 @@ def _tips_for(
     return (tips, "") if complete else ([], LOOKUP_FAILED_HINT)
 
 
-def head_move_paths(repo: Repo, target: str, with_tree: bool = False) -> list[str]:
+def head_move_paths(
+    repo: Repo, target: str, with_tree: bool = False, head: str | None = None
+) -> list[str]:
     """Protected-path candidates of moving HEAD (or a branch) onto *target*.
 
     *target* is a resolved SHA. With *with_tree* the paths differing between
@@ -62,7 +64,7 @@ def head_move_paths(repo: Repo, target: str, with_tree: bool = False) -> list[st
     Raises:
         IdentityRefused: ``PROTECTED_PATH_REFUSED`` when HEAD or git fail.
     """
-    head = _head_sha(repo)
+    head = head or _head_sha(repo)
     found = incoming_commit_paths(repo, target, head)
     incoming = found if isinstance(found, IncomingPaths) else IncomingPaths(found)
     derived = changed_paths(repo, head, target) if with_tree else []
@@ -78,14 +80,40 @@ def head_move_paths(repo: Repo, target: str, with_tree: bool = False) -> list[st
     return result
 
 
+def _head_moved_failure(checked: str, now: str) -> str:
+    hint = (
+        f"HEAD moved from {checked[:12]} to {now[:12]} after the protected-path "
+        "check; refusing (fail closed). Retry the operation."
+    )
+    return IdentityRefused(PROTECTED_PATH_REFUSED, None, None, hint).as_failure()
+
+
 def gated_head_move(
     repo: Repo, ref: str, run: Callable[[str], str], with_tree: bool = False
 ) -> str:
-    """Resolve *ref* once, check what moving onto it brings in, then ``run(sha)``."""
+    """Resolve *ref* once, check what moving onto it brings in, then ``run(sha)``.
+
+    The HEAD the check compared against is read again right before ``run``; a
+    HEAD that moved in between refuses instead of running unchecked.
+    """
     try:
         sha = resolve_commit(repo, ref)
     except ValueError as exc:
         return fail(f"❌ {exc}")
-    return gated_call(
-        repo, lambda: head_move_paths(repo, sha, with_tree), lambda: run(sha)
-    )
+    checked: list[str] = []
+
+    def paths() -> list[str]:
+        checked.append(_head_sha(repo))
+        return head_move_paths(repo, sha, with_tree, head=checked[0])
+
+    def guarded() -> str:
+        if checked:  # no check ran when no protected rule applies
+            try:
+                now = _head_sha(repo)
+            except IdentityRefused as refusal:
+                return refusal.as_failure()
+            if now != checked[0]:
+                return _head_moved_failure(checked[0], now)
+        return run(sha)
+
+    return gated_call(repo, paths, guarded)

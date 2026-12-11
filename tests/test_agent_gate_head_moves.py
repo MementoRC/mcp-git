@@ -138,12 +138,95 @@ def test_head_move_warns_when_incoming_touches_protected_path_in_flag_mode(
 def test_head_move_succeeds_when_incoming_touches_no_protected_path(
     repo, tmp_path, mover
 ):
-    _branch(repo, "side", "other.txt")
+    sha = _branch(repo, "side", "other.txt")
 
     result = mover(repo, "side", tmp_path)
 
     _assert_ok(result)
     assert "Flagged" not in result
+    _assert_landed(repo, tmp_path, mover, sha)
+
+
+_LANDED = {
+    "_reset_hard": lambda repo, tmp: _head(repo),
+    "_reset_soft": lambda repo, tmp: _head(repo),
+    "_checkout": lambda repo, tmp: _head(repo),
+    "_create_branch": lambda repo, tmp: repo.heads["moved"].commit.hexsha,
+    "_branch_update": lambda repo, tmp: repo.heads["moved"].commit.hexsha,
+    "_worktree_add": lambda repo, tmp: Repo(str(tmp / "wt")).head.commit.hexsha,
+}
+
+
+def _assert_landed(repo: Repo, tmp_path: Path, mover, sha: str) -> None:
+    """The mover really moved HEAD, the new branch or the new worktree onto *sha*."""
+    assert _LANDED[mover.__name__](repo, tmp_path) == sha
+
+
+def test_git_create_branch_refuses_when_start_point_touches_protected_path_without_checkout(
+    repo,
+):
+    _branch(repo, "side", LOCKED)
+    before = _head(repo)
+
+    result = git_create_branch(repo, "moved", start_point="side", checkout=False)
+
+    _assert_refused(result)
+    assert "moved" not in [h.name for h in repo.heads]
+    assert _head(repo) == before
+
+
+def test_git_create_branch_creates_pinned_branch_when_checkout_is_off_and_allowed(
+    repo,
+):
+    sha = _branch(repo, "side", "other.txt")
+
+    _assert_ok(git_create_branch(repo, "moved", start_point="side", checkout=False))
+
+    assert repo.heads["moved"].commit.hexsha == sha
+    assert repo.active_branch.name == "feature"
+
+
+def test_git_reset_refuses_when_replace_ref_hides_protected_commit(repo):
+    sha = _branch(repo, "side", LOCKED)
+    repo.git.replace(sha, _head(repo))  # the replacement omits the protected change
+    before = _head(repo)
+
+    _assert_refused(git_reset(repo, "hard", sha))
+
+    assert _head(repo) == before
+
+
+def test_git_checkout_sets_upstream_when_branch_exists_only_on_the_remote(repo):
+    sha = _branch(repo, "side", "other.txt")
+    repo.git.update_ref("refs/remotes/origin/side", sha)
+    repo.git.branch("-D", "side")
+
+    _assert_ok(git_checkout(repo, "side"))
+
+    assert _head(repo) == sha
+    assert repo.heads["side"].tracking_branch().name == "origin/side"
+
+
+def test_git_worktree_add_refuses_when_branch_moves_after_the_check(
+    repo, tmp_path, monkeypatch
+):
+    _branch(repo, "side", "other.txt")
+    bad = _branch(repo, "evil", LOCKED)
+    real = repo.git.worktree
+    moved: list[bool] = []
+
+    def worktree_after_race(self, *args, **kwargs):
+        if not moved:  # the branch moves right after it was checked
+            moved.append(True)
+            repo.git.branch("-f", "side", bad)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(type(repo.git), "worktree", worktree_after_race, raising=False)
+
+    result = git_worktree_add(repo, str(tmp_path / "wt"), branch="side")
+
+    _assert_refused(result)
+    assert not (tmp_path / "wt").exists()
 
 
 @pytest.mark.parametrize("mover", MOVERS)

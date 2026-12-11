@@ -33,23 +33,38 @@ def head_state(repo: Repo) -> HeadState:
     return HeadState(sha, None if ref == "HEAD" else ref)
 
 
-def _restore(repo: Repo, before: HeadState, landed: HeadState) -> str:
-    manual = (
-        f"git checkout {before.ref.removeprefix('refs/heads/')}"
-        if before.ref
-        else f"git checkout --detach {before.sha}"
-    )
+def _ref_sha(repo: Repo, ref: str) -> str:
+    return _out(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
+
+
+def _restore_args(repo: Repo, before: HeadState) -> tuple[list[str], str]:
+    """``(checkout args, note)`` that put HEAD back on ``before.sha`` exactly.
+
+    The branch is re-attached only while it still sits on ``before.sha``; a
+    branch that advanced meanwhile is never followed (HEAD is detached at the
+    recorded SHA instead).
+    """
+    if before.ref:
+        name = before.ref.removeprefix("refs/heads/")
+        if _ref_sha(repo, before.ref) == before.sha:
+            return [name], f"HEAD was restored to {name} at {before.sha[:12]}"
+        note = f"{name} advanced meanwhile; HEAD is detached at {before.sha[:12]}"
+        return ["--detach", before.sha], note
+    return ["--detach", before.sha], f"HEAD was restored to {before.sha[:12]}"
+
+
+def _restore(repo: Repo, before: HeadState, landed: HeadState | None) -> str:
+    """Put HEAD back on *before*; with *landed* only while HEAD is still there."""
+    manual = f"git checkout --detach {before.sha}"
     try:
-        if head_state(repo) != landed:
+        if landed is not None and head_state(repo) != landed:
             return f"NOT restored (HEAD changed again); run `{manual}` by hand"
-        if before.ref:
-            repo.git.checkout(before.ref.removeprefix("refs/heads/"))
-        else:
-            repo.git.checkout("--detach", before.sha)
+        args, note = _restore_args(repo, before)
+        repo.git.checkout(*args)
     except (GitCommandError, ValueError) as exc:
         detail = clean_git_error_text(getattr(exc, "stderr", None), "stderr")
         return f"restore FAILED ({detail or exc}); run `{manual}` by hand"
-    return f"HEAD was restored to {before.sha[:12]}"
+    return note
 
 
 def verify_checkout(repo: Repo, sha: str, before: HeadState) -> ToolFailure | None:
@@ -58,7 +73,8 @@ def verify_checkout(repo: Repo, sha: str, before: HeadState) -> ToolFailure | No
         landed = head_state(repo)
     except GitCommandError as exc:
         detail = clean_git_error_text(exc.stderr, "stderr")
-        hint = f"HEAD could not be verified after checkout ({detail}); refusing"
+        note = _restore(repo, before, None)  # HEAD is unknown: restore unguarded
+        hint = f"HEAD could not be verified after checkout ({detail}); {note}; refusing"
         return IdentityRefused(PROTECTED_PATH_REFUSED, None, None, hint).as_failure()
     if landed.sha == sha:
         return None

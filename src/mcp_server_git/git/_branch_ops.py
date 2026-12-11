@@ -55,6 +55,16 @@ def _remote_ref_names(repo: Repo) -> list[str]:
     return names
 
 
+def _create_at(repo: Repo, branch_name: str, sha: str | None, checkout: bool) -> str:
+    """Create *branch_name* (at the pinned *sha*, else HEAD); switch to it on request."""
+    new_head = (
+        repo.create_head(branch_name, sha) if sha else repo.create_head(branch_name)
+    )
+    if checkout:
+        return _checkout_new_branch(repo, new_head, branch_name)
+    return f"✅ Created branch '{branch_name}' (HEAD unchanged)"
+
+
 def git_create_branch(
     repo: Repo,
     branch_name: str,
@@ -87,21 +97,14 @@ def git_create_branch(
             if effective_base not in all_branches:
                 return fail(f"❌ Base branch '{effective_base}' not found")
 
-            if checkout:  # HEAD moves onto the start point: check what it brings in
-                return gated_head_move(
-                    repo,
-                    effective_base,
-                    lambda sha: _checkout_new_branch(
-                        repo, repo.create_head(branch_name, sha), branch_name
-                    ),
-                )
-            new_head = repo.create_head(branch_name, effective_base)
-        else:
-            new_head = repo.create_head(branch_name)
-
-        if checkout:
-            return _checkout_new_branch(repo, new_head, branch_name)
-        return f"✅ Created branch '{branch_name}' (HEAD unchanged)"
+            # The branch starts at the start point (and HEAD follows it with
+            # checkout): check what it brings in, even when HEAD stays put.
+            return gated_head_move(
+                repo,
+                effective_base,
+                lambda sha: _create_at(repo, branch_name, sha, checkout),
+            )
+        return _create_at(repo, branch_name, None, checkout)
 
     except GitCommandError as e:
         return fail(
@@ -163,7 +166,12 @@ def _switch(
     before = head_state(repo)
     repo.git.checkout(*pinned)
     # A bare name is re-resolved by git: HEAD must still be the checked SHA.
-    return verify_checkout(repo, sha, before) or success
+    refused = verify_checkout(repo, sha, before)
+    if refused:
+        return refused
+    if args[0] == "-b" and len(args) > 1:  # a SHA start point sets no upstream
+        repo.git.branch(f"--set-upstream-to={ref}", args[1])
+    return success
 
 
 def git_checkout(

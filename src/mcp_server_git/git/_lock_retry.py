@@ -23,7 +23,9 @@ __all__ = [
 
 # Env for read-only git calls (status, diff): stops git taking index.lock to
 # refresh the index, which could race with (or orphan) a real writer.
-READ_ONLY_ENV = {"GIT_OPTIONAL_LOCKS": "0"}
+# GIT_NO_REPLACE_OBJECTS: a local ``refs/replace/*`` entry must never change what
+# the protected-path gates (and the checks built on these reads) see of a commit.
+READ_ONLY_ENV = {"GIT_OPTIONAL_LOCKS": "0", "GIT_NO_REPLACE_OBJECTS": "1"}
 
 # Patchable so tests never actually wait.
 _sleep = time.sleep

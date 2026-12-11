@@ -14,7 +14,11 @@ from ._head_move_gate import gated_head_move
 from ._protected_paths import gated_call
 from ._ref_validation import DANGEROUS_CHARS
 from ._ref_validation import validate_ref as _validate_ref
-from ._worktree_dwim import add_tracking_worktree, remote_tracking_ref
+from ._worktree_dwim import (
+    add_tracking_worktree,
+    remote_tracking_ref,
+    verify_worktree_head,
+)
 from .error_text import clean_git_error_text
 from .merge_parse import (
     parse_merge_tree_output,
@@ -317,6 +321,10 @@ def git_worktree_add(
             pinned = sha if sha and (new_branch or commit_ish) else start_point
             args = _build_worktree_add_args(worktree_path, new_branch, pinned, force)
             repo.git.worktree(*args)
+            if sha and pinned != sha:  # git re-resolved a branch name: verify
+                moved = verify_worktree_head(repo, worktree_path, sha)
+                if moved:
+                    return moved
             suffix = _describe_worktree_add(branch, new_branch, commit_ish, start_point)
             return f"✅ Worktree added at {worktree_path}{suffix}"
 
