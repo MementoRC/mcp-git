@@ -4,11 +4,23 @@ import logging
 import subprocess
 
 from ..identity.env_policy import build_child_env
+from ..identity.refusal import PROTECTED_PATH_REFUSED, IdentityRefused
 from ..utils.git_import import GitCommandError, Repo
-from ..utils.tool_failure import fail
+from ..utils.tool_failure import ToolFailure, fail
 from ._commit_ops import signing_enforced
 from ._gpg import resolve_gpg_key
+from ._incoming_paths import (
+    DIR_RENAMES,
+    cherry_pick_paths,
+    expand_pick_spec,
+    rebase_paths,
+    resolve_commit,
+    run_replaying,
+    sequencer_todo_paths,
+)
 from ._merge_cmd import git_merge
+from ._protected_paths import gated_call, staged_paths
+from ._rebase_postcheck import continue_guarded, pick_guarded, replay_guarded
 from .error_text import clean_git_error_text
 
 logger = logging.getLogger(__name__)
@@ -116,16 +128,60 @@ def _build_rebase_args(
     root: bool = False,
 ) -> list[str | None]:
     """Build the argument list for `git rebase` (after the options)."""
-    if root or target_branch is None:
+    if root:
         return [branch] if branch else []
     if onto:
         args: list[str | None] = ["--onto", onto, fork_point]
         if branch:
             args.append(branch)
         return args
+    if target_branch is None:
+        return [branch] if branch else []
     if branch:
         return [target_branch, branch]
     return [target_branch]
+
+
+def _run_rebase(repo: Repo, args: list[str | None]) -> str:
+    argv = [a for a in args if a is not None]
+    with repo.git.custom_environment(**_NON_INTERACTIVE_ENV):
+        return run_replaying(repo, "rebase", *argv)
+
+
+def _rebase_target(
+    root: bool, onto: str | None, fork_point: str | None, target_branch: str | None
+) -> str:
+    if root:
+        return "--root"
+    if onto:
+        return f"--onto {onto} (from {fork_point})"
+    return f"onto {target_branch}"
+
+
+def _resolve_rebase_refs(
+    repo: Repo,
+    target_branch: str | None,
+    onto: str | None,
+    fork_point: str | None,
+    root: bool,
+) -> tuple[str | None, str | None, str | None]:
+    """Resolve target_branch/onto/fork_point once; those SHAs are checked and rebased."""
+    target = None
+    if target_branch and not onto and not root:
+        target = resolve_commit(repo, target_branch)
+    return (
+        target,
+        resolve_commit(repo, onto) if onto else None,
+        resolve_commit(repo, fork_point) if fork_point else None,
+    )
+
+
+def _branch_tip(repo: Repo, branch: str) -> str:
+    """SHA of ``refs/heads/<branch>``; a same-named tag makes the name ambiguous."""
+    tip = resolve_commit(repo, f"refs/heads/{branch}")
+    if any(tag.name == branch for tag in repo.tags):
+        raise ValueError(f"'{branch}' names both a branch and a tag; refusing")
+    return tip
 
 
 def git_rebase(
@@ -163,20 +219,39 @@ def git_rebase(
         )
         if isinstance(options, str):
             return options
+        target_sha, onto_sha, fork_sha = _resolve_rebase_refs(
+            repo, target_branch, onto, fork_point, root
+        )
         args = [
             *options,
-            *_build_rebase_args(target_branch, onto, fork_point, branch, root),
+            *_build_rebase_args(target_sha, onto_sha, fork_sha, branch, root),
         ]
-        with repo.git.custom_environment(**_NON_INTERACTIVE_ENV):
-            result = repo.git.rebase(*args)
+        upstream = fork_sha if onto else target_sha
+        new_base = onto_sha or target_sha
+        # The checked tip is the SHA of ``branch`` (or HEAD) resolved now. ``branch``
+        # is still passed by NAME (a SHA would detach HEAD), so residual risk: the
+        # branch could move between this resolution and git's own lookup.
+        tip = _branch_tip(repo, branch) if branch else resolve_commit(repo, "HEAD")
+        result = gated_call(
+            repo,
+            lambda: rebase_paths(repo, upstream, tip, root, new_base),
+            lambda: replay_guarded(
+                repo,
+                tip,
+                f"refs/heads/{branch or current_branch}",
+                "rebase",
+                lambda: _run_rebase(repo, args),
+            ),
+        )
+        if isinstance(result, ToolFailure):
+            return result
 
         rebase_branch = branch or current_branch
-        if root:
-            return f"✅ Successfully rebased {rebase_branch} --root\n{result}"
-        if onto:
-            return f"✅ Successfully rebased {rebase_branch} --onto {onto} (from {fork_point})\n{result}"
-        return f"✅ Successfully rebased {rebase_branch} onto {target_branch}\n{result}"
+        what = _rebase_target(root, onto, fork_point, target_branch)
+        return f"✅ Successfully rebased {rebase_branch} {what}\n{result}"
 
+    except ValueError as e:  # a ref that does not resolve to a commit
+        return fail(f"❌ Rebase failed: {e}")
     except GitCommandError as e:
         error_text = clean_git_error_text(e.stderr, "stderr")
         if "conflict" in error_text.lower():
@@ -225,10 +300,19 @@ def git_cherry_pick(
         options = _cherry_pick_options(repo, no_commit, gpg_sign, mainline)
         if isinstance(options, str):
             return options
-        cp_args = [*options, commit_hash]
+        # Resolve once: the SHAs checked are the SHAs picked (oldest first).
+        shas = expand_pick_spec(repo, commit_hash)
 
-        # Perform cherry-pick
-        result = repo.git.cherry_pick(*cp_args)
+        def pick() -> str:
+            return run_replaying(repo, "cherry-pick", *options, *shas)
+
+        result = gated_call(
+            repo,
+            lambda: cherry_pick_paths(repo, shas, mainline),
+            pick if no_commit else lambda: pick_guarded(repo, pick),
+        )
+        if isinstance(result, ToolFailure):
+            return result
 
         action = "staged" if no_commit else "cherry-picked"
         return f"✅ Successfully {action} commit {commit_hash[:8]}\n{result}"
@@ -300,6 +384,53 @@ def _describe_continue_failure(
         return fail(f"❌ Continue {operation} failed: {error_output}")
 
 
+def _continue_paths(repo: Repo, operation: str) -> list[str]:
+    """Staged paths, plus the commits a rebase/cherry-pick still has to replay."""
+    try:
+        paths = staged_paths(repo, strict=True)
+    except GitCommandError as exc:
+        raise IdentityRefused(
+            PROTECTED_PATH_REFUSED,
+            None,
+            None,
+            "staged paths could not be determined "
+            f"({clean_git_error_text(exc.stderr, 'stderr')}); refusing (fail closed)",
+        ) from exc
+    if operation != "merge":
+        paths += sequencer_todo_paths(repo, operation)
+    return paths
+
+
+def _run_continue(repo: Repo, operation: str) -> str:
+    # Use subprocess for all continue operations to ensure reliable execution
+    # This avoids GitPython's interactive operation handling issues
+    result = subprocess.run(
+        ["git", *DIR_RENAMES, operation, "--continue"],
+        cwd=repo.working_dir,
+        capture_output=True,
+        text=True,
+        timeout=60,  # 60 second timeout for continue operations
+        # Headless server has no editor; "true" accepts the prepared message as-is
+        env=build_child_env(signing=True, extra={"GIT_EDITOR": "true"}),
+    )
+
+    if result.returncode == 0:
+        # Success - combine stdout and stderr for complete output
+        output = (result.stdout + result.stderr).strip()
+        success_msg = f"✅ Successfully continued {operation}"
+        if output:
+            success_msg += f"\n{output}"
+        return success_msg
+    return _describe_continue_failure(result, operation)
+
+
+def _continue_run(repo: Repo, operation: str) -> str:
+    """Continue; a finished rebase is then checked against the pre-rebase tip."""
+    if operation != "rebase":
+        return _run_continue(repo, operation)
+    return continue_guarded(repo, lambda: _run_continue(repo, operation))
+
+
 def git_continue(repo: Repo, operation: str) -> str:
     """Continue operations after resolving conflicts
 
@@ -314,26 +445,11 @@ def git_continue(repo: Repo, operation: str) -> str:
                 f"❌ Invalid operation '{operation}'. Valid operations: {', '.join(valid_operations)}"
             )
 
-        # Use subprocess for all continue operations to ensure reliable execution
-        # This avoids GitPython's interactive operation handling issues
-        result = subprocess.run(
-            ["git", operation, "--continue"],
-            cwd=repo.working_dir,
-            capture_output=True,
-            text=True,
-            timeout=60,  # 60 second timeout for continue operations
-            # Headless server has no editor; "true" accepts the prepared message as-is
-            env=build_child_env(signing=True, extra={"GIT_EDITOR": "true"}),
+        return gated_call(
+            repo,
+            lambda: _continue_paths(repo, operation),
+            lambda: _continue_run(repo, operation),
         )
-
-        if result.returncode == 0:
-            # Success - combine stdout and stderr for complete output
-            output = (result.stdout + result.stderr).strip()
-            success_msg = f"✅ Successfully continued {operation}"
-            if output:
-                success_msg += f"\n{output}"
-            return success_msg
-        return _describe_continue_failure(result, operation)
 
     except subprocess.TimeoutExpired:
         return fail(f"❌ {operation} continue operation timed out after 60 seconds")

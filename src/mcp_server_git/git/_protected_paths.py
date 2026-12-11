@@ -26,7 +26,16 @@ from .error_text import clean_git_error_text
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["check_paths", "gated_call", "staged_paths"]
+__all__ = [
+    "check_paths",
+    "check_pull",
+    "deny_text",
+    "gated_call",
+    "protected_hits",
+    "rule_slugs",
+    "staged_paths",
+    "touches_protected",
+]
 
 _SHOWN = 10
 _BREAK_GLASS = (
@@ -63,7 +72,7 @@ def _hits(rules: list[ProtectedRule], mode: str, paths: list[str]) -> list[str]:
     return [p for p in paths if any(matches_any(r.patterns, p) for r in selected)]
 
 
-def _deny_text(hits: list[str]) -> str:
+def deny_text(hits: list[str]) -> str:
     shown = ", ".join(hits[:_SHOWN])
     more = f" (and {len(hits) - _SHOWN} more)" if len(hits) > _SHOWN else ""
     return (
@@ -83,13 +92,62 @@ def check_paths(repo: Repo, paths_fn: Callable[[], Iterable[str]]) -> list[str]:
     slug, rules = _rules_for(repo)
     if not rules:
         return []
-    paths = sorted({p for p in map(normalize_repo_path, paths_fn()) if p})
+    raw = paths_fn()
+    paths = sorted({p for p in map(normalize_repo_path, raw) if p})
     if denied := _hits(rules, "deny", paths):
-        raise _refusal(slug, _deny_text(denied))
+        # A path list may carry a ``hint`` attribute (e.g. reviewed lookup failed).
+        extra = getattr(raw, "hint", "")
+        raise _refusal(slug, f"{deny_text(denied)} {extra}".strip())
     if flagged := _hits(rules, "flag", paths):
         shown = ", ".join(flagged[:_SHOWN])
         logger.warning("Flagged protected path(s) in %s: %s", slug, shown)
         return [f"⚠️  Flagged: {len(flagged)} protected path(s) touched ({shown})"]
+    return []
+
+
+def protected_hits(
+    repo: Repo, paths_fn: Callable[[], Iterable[str]]
+) -> tuple[list[str], list[str]]:
+    """``(deny-matched, flag-matched)`` paths of *paths_fn*; never raises on a match.
+
+    *paths_fn* runs only when a rule applies to this repository.
+    """
+    rules = _rules_for(repo)[1]
+    if not rules:
+        return [], []
+    paths = sorted({p for p in map(normalize_repo_path, paths_fn()) if p})
+    return _hits(rules, "deny", paths), _hits(rules, "flag", paths)
+
+
+def rule_slugs(repo: Repo) -> list[str]:
+    """Policy slugs of the ``[[protected]]`` rules that apply to *repo*."""
+    return sorted({r.repo for r in _rules_for(repo)[1]})
+
+
+def touches_protected(repo: Repo, paths: Iterable[str]) -> bool:
+    """Whether any of *paths* matches a rule (deny or flag) that applies to *repo*."""
+    rules = _rules_for(repo)[1]
+    normalized = (normalize_repo_path(p) for p in paths)
+    return any(matches_any(rule.patterns, p) for p in normalized if p for rule in rules)
+
+
+_PULL_UNCHECKED = "git_pull is not checked"
+
+
+def check_pull(repo: Repo) -> list[str]:
+    """Gate for ``git_pull``, which brings in paths that cannot be checked first.
+
+    Raises:
+        IdentityRefused: a ``deny`` rule applies to this repository.
+    """
+    slug, rules = _rules_for(repo)
+    if any(r.mode == "deny" for r in rules):
+        raise _refusal(
+            slug, f"{_PULL_UNCHECKED}; use git_fetch then git_merge or git_rebase"
+        )
+    if rules:
+        logger.warning("git_pull in %s: pulled paths were not checked", slug)
+        return [f"⚠️  Flagged: {_PULL_UNCHECKED}; the pulled paths were not checked"]
     return []
 
 
@@ -107,11 +165,13 @@ def gated_call(
     return result
 
 
-def staged_paths(repo: Repo, amend: bool = False) -> list[str]:
+def staged_paths(repo: Repo, amend: bool = False, strict: bool = False) -> list[str]:
     """Paths the next commit changes: renames count both sides, deletions too.
 
     With *amend* the diff is against ``HEAD^``. When no diff base exists (an
-    unborn branch, a root commit) every staged path is returned.
+    unborn branch, a root commit) every staged path is returned. With *strict*
+    a failed diff raises ``GitCommandError`` instead (the index listing cannot
+    show a staged deletion).
     """
     args = ["--cached", "--no-renames", "--name-only", "-z"]
     if amend:
@@ -119,6 +179,8 @@ def staged_paths(repo: Repo, amend: bool = False) -> list[str]:
     try:
         out = repo.git.diff(*args, env=READ_ONLY_ENV)
     except GitCommandError as exc:  # no diff base: list the whole index instead
+        if strict:
+            raise
         logger.debug("staged diff: %s", clean_git_error_text(exc.stderr, "stderr"))
         out = repo.git.ls_files("--cached", "-z")
         out += "\0" + _head_tree_paths(repo, amend)

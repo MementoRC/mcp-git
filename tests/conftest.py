@@ -57,6 +57,19 @@ def _reset_identity_policy(
         reset()
 
 
+@pytest.fixture(autouse=True)
+def _agent_gate_ci_env(
+    request: pytest.FixtureRequest,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Agent-gate tests run CI-like: no signing key, no ~/.gitconfig."""
+    if Path(str(request.node.fspath)).name.startswith("test_agent_gate_"):
+        from tests._agent_gate_helpers import apply_ci_like_env
+
+        apply_ci_like_env(monkeypatch, tmp_path_factory.mktemp("ci-env"))
+
+
 # Spelled by concatenation so the repo-wide grep for the forbidden name stays
 # empty.
 _FORBIDDEN_ROOT = "src" + ".mcp_server_git"

@@ -1,8 +1,14 @@
 """``git_merge``: merge any commit-ish into the current branch."""
 
+import subprocess
+
+from ..identity.env_policy import build_child_env
 from ..utils.git_import import GitCommandError, Repo
-from ..utils.tool_failure import fail
+from ..utils.tool_failure import ToolFailure, fail
 from ._ignored_guard import ignored_overwrite_failure
+from ._incoming_paths import merge_paths, resolve_commit, run_replaying
+from ._lock_retry import READ_ONLY_ENV
+from ._protected_paths import gated_call
 from .error_text import clean_git_error_text
 
 __all__ = ["git_merge"]
@@ -39,16 +45,42 @@ def _check_flags(no_commit: bool, no_ff: bool, ff_only: bool) -> str | None:
     return None
 
 
-def _commit_ish_exists(repo: Repo, ref: str) -> bool:
-    """True when ``ref`` (SHA, tag, branch, remote ref) resolves to a commit."""
-    status, _out, _err = repo.git.rev_parse(
-        "--verify",
-        "--quiet",
-        f"{ref}^{{commit}}",
-        with_extended_output=True,
-        with_exceptions=False,
+_REF_KINDS = {
+    "refs/heads/": "branch",
+    "refs/remotes/": "remote-tracking branch",
+    "refs/tags/": "tag",
+}
+
+
+def _default_message(repo: Repo, sha: str, ref: str, current_branch: str) -> str | None:
+    """Git's own default merge message for ``ref``, which is merged by SHA.
+
+    Returns None when it cannot be built (git then words it from the SHA).
+    """
+    full = str(
+        repo.git.execute(
+            ["git", "rev-parse", "--symbolic-full-name", "--end-of-options", ref],
+            env=READ_ONLY_ENV,
+        )
+    ).strip()
+    desc = f"commit '{ref}'"
+    for prefix, kind in _REF_KINDS.items():
+        if full.startswith(prefix):
+            desc = f"{kind} '{full[len(prefix) :]}' of ."
+            break
+    done = subprocess.run(
+        ["git", "fmt-merge-msg", "--into-name", current_branch],
+        cwd=repo.working_dir,
+        input=f"{sha}\t\t{desc}\n",
+        env=build_child_env(),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
     )
-    return status == 0
+    if done.returncode != 0:
+        return None
+    return done.stdout.strip() or None
 
 
 def _head_sha(repo: Repo) -> str:
@@ -116,17 +148,30 @@ def git_merge(
         return flag_error
     try:
         current_branch = repo.active_branch.name
-        if not _commit_ish_exists(repo, ref):
+        try:
+            sha = resolve_commit(repo, ref)
+        except ValueError:
             return fail(f"❌ Source '{ref}' not found (not a commit-ish)")
 
         blocked = ignored_overwrite_failure(
-            repo, ref, "merge", allow=allow_overwrite_ignored, only_changed=True
+            repo, sha, "merge", allow=allow_overwrite_ignored, only_changed=True
         )
         if blocked:
             return blocked
 
         head_before = _head_sha(repo)
-        result = repo.git.merge(*_merge_argv(ref, message, no_commit, no_ff, ff_only))
+        # The checked SHA is the merged SHA. Git cannot name a merged SHA after the
+        # ref it came from (GITHEAD_<sha> is not read for the message), so the
+        # default message is rebuilt by git's own fmt-merge-msg.
+        text = message or _default_message(repo, sha, ref, current_branch)
+        argv = _merge_argv(sha, text, no_commit, no_ff, ff_only)
+        result = gated_call(
+            repo,
+            lambda: merge_paths(repo, sha, head_before),
+            lambda: run_replaying(repo, "merge", *argv),
+        )
+        if isinstance(result, ToolFailure):
+            return result
         if no_commit:
             return (
                 f"✅ Merged {ref} into {current_branch}: changes are staged and "

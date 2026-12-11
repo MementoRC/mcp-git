@@ -40,7 +40,7 @@ class TestGitContinueSubprocessFix:
         # Assert
         assert "✅ Successfully continued rebase" in result
         mock_subprocess.assert_called_once_with(
-            ["git", "rebase", "--continue"],
+            ["git", "-c", "merge.directoryRenames=conflict", "rebase", "--continue"],
             cwd="/test/repo",
             capture_output=True,
             text=True,
@@ -68,7 +68,7 @@ class TestGitContinueSubprocessFix:
         # Assert
         assert "✅ Successfully continued merge" in result
         mock_subprocess.assert_called_once_with(
-            ["git", "merge", "--continue"],
+            ["git", "-c", "merge.directoryRenames=conflict", "merge", "--continue"],
             cwd="/test/repo",
             capture_output=True,
             text=True,
@@ -96,7 +96,13 @@ class TestGitContinueSubprocessFix:
         # Assert
         assert "✅ Successfully continued cherry-pick" in result
         mock_subprocess.assert_called_once_with(
-            ["git", "cherry-pick", "--continue"],
+            [
+                "git",
+                "-c",
+                "merge.directoryRenames=conflict",
+                "cherry-pick",
+                "--continue",
+            ],
             cwd="/test/repo",
             capture_output=True,
             text=True,

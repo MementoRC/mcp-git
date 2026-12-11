@@ -79,47 +79,74 @@ def _make_repo(
     return repo
 
 
+def _script_git(repo, rebase_error: GitCommandError | None = None) -> None:
+    """Script ``repo.git.execute``: refs resolve to ``sha-<ref>``, reads are empty."""
+
+    def execute(cmd, **_kwargs):
+        if "rebase" in cmd and rebase_error is not None:
+            raise rebase_error
+        if "rev-parse" in cmd:
+            return "sha-" + cmd[-1].removesuffix("^{commit}")
+        return ""
+
+    repo.git.execute.side_effect = execute
+
+
+def _rebase_args(repo) -> list[str]:
+    """Arguments after ``rebase`` of the single rebase invocation."""
+    (cmd,) = [
+        c.args[0] for c in repo.git.execute.call_args_list if "rebase" in c.args[0]
+    ]
+    return cmd[cmd.index("rebase") + 1 :]
+
+
 class TestGitRebaseOnto:
-    """Tests for git_rebase with --onto parameter."""
+    """Tests for git_rebase with --onto parameter.
+
+    Refs are resolved once and the resolved SHAs are what git rebases onto.
+    """
 
     pytestmark = pytest.mark.usefixtures("signing_not_enforced")
 
     def test_rebase_simple_returns_success(self):
         """Existing behavior preserved: simple rebase onto target."""
         repo = _make_repo()
-        repo.git.rebase.return_value = ""
+        _script_git(repo)
         result = git_rebase(repo, "main")
         assert "✅" in result
         assert "feature" in result
-        repo.git.rebase.assert_called_once_with("main")
+        assert _rebase_args(repo) == ["sha-main"]
 
     def test_rebase_onto_calls_git_with_onto_flag(self):
         """--onto new-base old-base should pass correct args."""
         repo = _make_repo()
-        repo.git.rebase.return_value = ""
+        _script_git(repo)
         result = git_rebase(repo, "main", onto="new-base", fork_point="old-base")
         assert "✅" in result
-        repo.git.rebase.assert_called_once_with("--onto", "new-base", "old-base")
+        assert _rebase_args(repo) == ["--onto", "sha-new-base", "sha-old-base"]
 
     def test_rebase_onto_with_branch_passes_branch_arg(self):
-        """--onto new-base old-base feature should include branch."""
+        """--onto new-base old-base feature should include the branch by name."""
         repo = _make_repo()
-        repo.git.rebase.return_value = ""
+        _script_git(repo)
         result = git_rebase(
             repo, "main", onto="new-base", fork_point="old-base", branch="feature"
         )
         assert "✅" in result
-        repo.git.rebase.assert_called_once_with(
-            "--onto", "new-base", "old-base", "feature"
-        )
+        assert _rebase_args(repo) == [
+            "--onto",
+            "sha-new-base",
+            "sha-old-base",
+            "feature",
+        ]
 
     def test_rebase_branch_without_onto_passes_target_and_branch(self):
         """branch param without --onto: git rebase target branch."""
         repo = _make_repo()
-        repo.git.rebase.return_value = ""
+        _script_git(repo)
         result = git_rebase(repo, "main", branch="feature")
         assert "✅" in result
-        repo.git.rebase.assert_called_once_with("main", "feature")
+        assert _rebase_args(repo) == ["sha-main", "feature"]
 
     def test_rebase_onto_without_fork_point_returns_error(self):
         """--onto without fork_point is invalid."""
@@ -138,14 +165,14 @@ class TestGitRebaseOnto:
     def test_rebase_onto_conflict_returns_conflict_msg(self):
         """Conflict during --onto rebase returns conflict message."""
         repo = _make_repo()
-        repo.git.rebase.side_effect = GitCommandError("rebase", 128, stderr="conflict")
+        _script_git(repo, GitCommandError("rebase", 128, stderr="conflict"))
         result = git_rebase(repo, "main", onto="new-base", fork_point="old-base")
         assert "conflict" in result.lower()
 
     def test_rebase_onto_git_error_returns_error_msg(self):
         """Non-conflict git error returns error message."""
         repo = _make_repo()
-        repo.git.rebase.side_effect = GitCommandError("rebase", 128, stderr="fatal")
+        _script_git(repo, GitCommandError("rebase", 128, stderr="fatal"))
         result = git_rebase(repo, "main", onto="new-base", fork_point="old-base")
         assert "❌" in result
 
