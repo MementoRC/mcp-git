@@ -133,14 +133,23 @@ def git_stash_pop(repo: Repo, stash_id: str | None = None) -> str:
     if error := _pop_precheck_error(repo, stash_id):
         return error
     selector = stash_id or "stash@{0}"
-    sha = _resolve_stash(repo, selector)
-    if sha is None:
-        return fail(f"❌ Stash pop failed: no such stash {selector}")
-    return gated_call(
-        repo,
-        lambda: _stash_paths(repo, sha),
-        lambda: _git_stash_pop(repo, stash_id, selector, sha),
-    )
+    pinned: list[str] = []  # the SHA resolved inside the gate lock, if any
+
+    def paths() -> list[str]:
+        sha = _resolve_stash(repo, selector)
+        if sha is None:
+            return []  # run() reports the missing stash
+        pinned.append(sha)
+        return _stash_paths(repo, sha)
+
+    def run() -> str:
+        sha = pinned[0] if pinned else _resolve_stash(repo, selector)
+        if sha is None:
+            return fail(f"❌ Stash pop failed: no such stash {selector}")
+        return _git_stash_pop(repo, stash_id, selector, sha)
+
+    # check, apply and the conditional drop all run under the repo gate lock
+    return gated_call(repo, paths, run)
 
 
 def _git_stash_pop(repo: Repo, stash_id: str | None, selector: str, sha: str) -> str:

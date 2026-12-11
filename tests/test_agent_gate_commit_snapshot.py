@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from git import Repo
 
-from mcp_server_git.git import _commit_ops, _commit_snapshot
+from mcp_server_git.git import _commit_ops, _protected_paths
 from mcp_server_git.git._commit_ops import git_commit
 from mcp_server_git.git._commit_runner import CommitProcessResult
 from mcp_server_git.identity.refusal import PROTECTED_PATH_REFUSED
@@ -105,7 +105,7 @@ def test_git_commit_leaves_later_staging_out_when_index_changes_after_the_check(
     protect()
     _write(repo, "plain2.txt")
     repo.git.add("-A")
-    real_check = _commit_snapshot.check_paths
+    real_check = _protected_paths.check_paths
 
     def stage_locked_after_check(repo_arg, paths_fn):
         warnings = real_check(repo_arg, paths_fn)
@@ -113,7 +113,7 @@ def test_git_commit_leaves_later_staging_out_when_index_changes_after_the_check(
         repo.git.add(LOCKED)  # concurrent staging between check and commit
         return warnings
 
-    monkeypatch.setattr(_commit_snapshot, "check_paths", stage_locked_after_check)
+    monkeypatch.setattr(_protected_paths, "check_paths", stage_locked_after_check)
     result = _commit(repo)
     assert not isinstance(result, ToolFailure)
     assert "plain2.txt" in _head_files(repo)

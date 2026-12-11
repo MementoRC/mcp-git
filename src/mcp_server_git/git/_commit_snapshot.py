@@ -26,7 +26,7 @@ from ..identity.refusal import PROTECTED_PATH_REFUSED, IdentityRefused
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import ToolFailure, fail
 from ._lock_retry import READ_ONLY_ENV
-from ._protected_paths import check_paths
+from ._protected_paths import check_paths, gated_call
 from .error_text import clean_git_error_text
 
 logger = logging.getLogger(__name__)
@@ -123,7 +123,7 @@ def _sync_index(repo: Repo, checked: str, final: str) -> str:
     return "\n⚠️  A hook changed the committed tree; the index changed too, so it was not synced"
 
 
-def _recheck(repo: Repo, snap: _Snapshot, result: str, warnings: list[str]) -> str:
+def _recheck(repo: Repo, snap: _Snapshot, result: str) -> str:
     """Check what a hook added to the checked tree; roll back a refused commit."""
     head, final = _rev(repo, "HEAD"), _rev(repo, "HEAD^{tree}")
     if not head or not final or head == snap.head or final == snap.tree:
@@ -134,7 +134,7 @@ def _recheck(repo: Repo, snap: _Snapshot, result: str, warnings: list[str]) -> s
                 "-r", "--no-renames", "--name-only", "-z", snap.tree, final
             )
         )
-        warnings.extend(check_paths(repo, lambda: delta))
+        warnings = check_paths(repo, lambda: delta)
     except IdentityRefused as refusal:
         return _roll_back(repo, snap.head, head, refusal)
     except GitCommandError as exc:
@@ -146,14 +146,14 @@ def _recheck(repo: Repo, snap: _Snapshot, result: str, warnings: list[str]) -> s
             f"({clean_git_error_text(exc.stderr, 'stderr')})",
         )
         return _roll_back(repo, snap.head, head, unchecked)
-    return result + _sync_index(repo, snap.tree or "", final)
+    synced = result + _sync_index(repo, snap.tree or "", final)
+    return "\n".join([synced, *warnings])
 
 
 def _pinned(
     repo: Repo,
     snap: _Snapshot,
     commit: Callable[[dict[str, str] | None], str],
-    warnings: list[str],
 ) -> str:
     with tempfile.TemporaryDirectory(prefix="mcp-git-index-") as tmp:
         env = {_INDEX_ENV: os.path.join(tmp, "index")}
@@ -165,7 +165,7 @@ def _pinned(
         result = commit(env)
     if isinstance(result, ToolFailure):
         return result
-    return _recheck(repo, snap, result, warnings)
+    return _recheck(repo, snap, result)
 
 
 def snapshot_commit(
@@ -173,20 +173,19 @@ def snapshot_commit(
 ) -> str:
     """Run *commit* on the checked tree; *commit* gets the extra env to apply.
 
-    The env carries ``GIT_INDEX_FILE`` when a rule applied, else ``None``.
+    The env carries ``GIT_INDEX_FILE`` when a rule applied, else ``None``. The
+    snapshot, check, commit and hook re-check run under the repository gate lock
+    (``gated_call``).
     """
     snap = _Snapshot()
+
+    def run() -> str:
+        if snap.tree is None:
+            return commit(None)
+        return _pinned(repo, snap, commit)
+
     try:
-        warnings = check_paths(repo, lambda: _take(repo, snap, amend))
-    except IdentityRefused as refusal:
-        return refusal.as_failure()
+        return gated_call(repo, lambda: _take(repo, snap, amend), run)
     except GitCommandError as exc:  # e.g. an unmerged index cannot be written
         why = clean_git_error_text(exc.stderr, "stderr")
         return fail(f"❌ Commit failed: cannot snapshot the index: {why}")
-    if snap.tree is None:
-        result = commit(None)
-    else:
-        result = _pinned(repo, snap, commit, warnings)
-    if warnings and not isinstance(result, ToolFailure):
-        return "\n".join([result, *warnings])
-    return result
