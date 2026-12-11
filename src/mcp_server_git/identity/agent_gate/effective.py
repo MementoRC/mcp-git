@@ -24,6 +24,7 @@ def effective_gate() -> EffectiveGate:
     Raises:
         IdentityError: identities.toml is invalid.
         AgentGatePolicyError: policy.toml is unreadable (fail closed).
+        DetectedGateError: detected.toml is damaged and no good set is in memory.
     """
     identities = gate_policy()
     shared = shared_policy()

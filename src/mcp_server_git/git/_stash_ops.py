@@ -95,48 +95,75 @@ def git_stash_push(
         return fail(f"❌ Stash push error: {str(e)}")
 
 
-def _stash_paths(repo: Repo, stash_id: str | None) -> list[str]:
-    """Paths a stash would restore (tracked changes and untracked files)."""
+def _stash_paths(repo: Repo, sha: str) -> list[str]:
+    """Paths the stash commit *sha* would restore (tracked and untracked)."""
     cwd = str(repo.working_dir)
-    ref = stash_id or "stash@{0}"
-    shown = _run_git(["stash", "show", "--name-only", "--no-renames", "-z", ref], cwd)
+    shown = _run_git(["stash", "show", "--name-only", "--no-renames", "-z", sha], cwd)
     paths = shown.stdout.split("\0") if shown.returncode == 0 else []
-    untracked = _run_git(["ls-tree", "-r", "--name-only", "-z", f"{ref}^3"], cwd)
+    untracked = _run_git(["ls-tree", "-r", "--name-only", "-z", f"{sha}^3"], cwd)
     if untracked.returncode == 0:
         paths.extend(untracked.stdout.split("\0"))
     return [p for p in paths if p]
 
 
+def _resolve_stash(repo: Repo, selector: str) -> str | None:
+    """The commit SHA *selector* names right now, or None."""
+    result = _run_git(
+        ["rev-parse", "--verify", "--quiet", f"{selector}^{{commit}}"],
+        cwd=str(repo.working_dir),
+    )
+    return result.stdout.strip() or None if result.returncode == 0 else None
+
+
+def _pop_precheck_error(repo: Repo, stash_id: str | None) -> str | None:
+    if repo.working_dir is None:
+        return fail("❌ Stash operation requires a non-bare repository")
+    if stash_id and not _STASH_ID_RE.match(stash_id):
+        return fail(f"❌ Invalid stash ID: {stash_id!r} (expected format: stash@{{N}})")
+    return None
+
+
 def git_stash_pop(repo: Repo, stash_id: str | None = None) -> str:
-    """Apply and remove a stash"""
-    if repo.working_dir is None or (stash_id and not _STASH_ID_RE.match(stash_id)):
-        return _git_stash_pop(repo, stash_id)  # reports its own error
+    """Apply and remove a stash.
+
+    The selector is resolved to a SHA once; that SHA is what is checked against
+    the protected paths and what is applied, so a stash pushed or dropped
+    meanwhile cannot change what lands.
+    """
+    if error := _pop_precheck_error(repo, stash_id):
+        return error
+    selector = stash_id or "stash@{0}"
+    sha = _resolve_stash(repo, selector)
+    if sha is None:
+        return fail(f"❌ Stash pop failed: no such stash {selector}")
     return gated_call(
         repo,
-        lambda: _stash_paths(repo, stash_id),
-        lambda: _git_stash_pop(repo, stash_id),
+        lambda: _stash_paths(repo, sha),
+        lambda: _git_stash_pop(repo, stash_id, selector, sha),
     )
 
 
-def _git_stash_pop(repo: Repo, stash_id: str | None) -> str:
-    """Apply and remove a stash (after the protected-path check)."""
+def _git_stash_pop(repo: Repo, stash_id: str | None, selector: str, sha: str) -> str:
+    """Apply the pinned stash *sha*, then drop *selector* if it still names it."""
     try:
-        if repo.working_dir is None:
-            return fail("❌ Stash operation requires a non-bare repository")
-        if stash_id and not _STASH_ID_RE.match(stash_id):
+        cwd = str(repo.working_dir)
+        applied = _run_git(["stash", "apply", sha], cwd=cwd)
+        if applied.returncode != 0:
             return fail(
-                f"❌ Invalid stash ID: {stash_id!r} (expected format: stash@{{N}})"
+                f"❌ Stash pop failed: {applied.stderr.strip() or applied.stdout.strip()}"
             )
-        args = ["stash", "pop"]
-        if stash_id:
-            args.append(stash_id)
-
-        result = _run_git(args, cwd=repo.working_dir)
-        if result.returncode != 0:
+        if _resolve_stash(repo, selector) != sha:
+            return (
+                f"✅ Applied stash {sha[:8]}; {selector} changed while it was "
+                "popped, so no stash was dropped (run git_stash_list, then "
+                "git_stash_drop on the applied entry if you want it gone)"
+            )
+        dropped = _run_git(["stash", "drop", selector], cwd=cwd)
+        if dropped.returncode != 0:
             return fail(
-                f"❌ Stash pop failed: {result.stderr.strip() or result.stdout.strip()}"
+                f"❌ Stash {sha[:8]} applied but not dropped: "
+                f"{dropped.stderr.strip() or dropped.stdout.strip()}"
             )
-
         if stash_id:
             return f"✅ Successfully popped stash {stash_id}"
         return "✅ Successfully popped latest stash"

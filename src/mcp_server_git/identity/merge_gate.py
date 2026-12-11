@@ -25,13 +25,22 @@ from typing import Any
 
 import aiohttp
 
-from .agent_gate import EffectiveGate, effective_gate, record_detected
+from .agent_gate import (
+    DetectedGateError,
+    EffectiveGate,
+    effective_gate,
+    record_detected,
+)
 from .app_api import api_base_url
 from .broker import resolve
 from .config import IdentityError
 from .context import current_target
 from .merge_routes import gh_merge_route, graphql_merge_field, rest_merge_slug
-from .refusal import GATED_REPO_MERGE_REFUSED, IdentityRefused
+from .refusal import (
+    DETECTED_GATE_UNREADABLE,
+    GATED_REPO_MERGE_REFUSED,
+    IdentityRefused,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -169,6 +178,13 @@ def _gate_policy(slug: str | None) -> EffectiveGate:
     """The live effective gate set; an unreadable policy refuses (fail closed)."""
     try:
         return effective_gate()
+    except DetectedGateError as exc:
+        raise IdentityRefused(
+            DETECTED_GATE_UNREADABLE,
+            slug or current_target.get(),
+            None,
+            f"{exc}; merges are refused until it is fixed. {GATED_MERGE_HINT}",
+        ) from exc
     except IdentityError as exc:  # includes AgentGatePolicyError
         raise _refusal(
             slug,
