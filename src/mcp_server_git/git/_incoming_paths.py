@@ -41,7 +41,12 @@ from ._range_paths import (
     union_paths,
 )
 from ._reviewed_refs import LOOKUP_FAILED_HINT, reviewed_lookup
-from ._rule_exemption import lookup_by_slug, range_live, unreviewed_by_rule
+from ._rule_exemption import (
+    ReviewedPaths,
+    content_reviewed,
+    lookup_by_slug,
+    range_reviewed,
+)
 from .error_text import clean_git_error_text
 
 __all__ = [
@@ -155,19 +160,17 @@ def cherry_pick_paths(repo: Repo, shas: list[str], mainline: int | None) -> list
     )
 
 
-class IncomingPaths(list[str]):
-    """Paths, plus an optional ``hint`` the refusal text appends.
+class IncomingPaths(ReviewedPaths):
+    """Paths, plus ``hint`` and per-rule ``reviewed_by`` (``ReviewedPaths``).
 
-    ``exempt`` holds the protected paths only reviewed commits touch; ``owners``
-    the slugs of the rules protecting each of them and ``slug_tips`` each
-    slug's reviewed tips (locally present), so later content checks stay per
-    rule. ``tips`` is every slug's tips together (informational).
+    ``exempt`` holds the protected paths reviewed through EVERY slug whose
+    rules protect them; ``slug_tips`` each slug's reviewed tips (locally
+    present), so later content checks stay per rule. ``tips`` is every slug's
+    tips together (informational).
     """
 
-    hint: str = ""
     exempt: frozenset[str] = frozenset()
     tips: tuple[str, ...] = ()
-    owners: Mapping[str, frozenset[str]] = MappingProxyType({})
     slug_tips: Mapping[str, tuple[str, ...]] = MappingProxyType({})
 
 
@@ -175,67 +178,70 @@ def incoming_commit_paths(repo: Repo, new_sha: str, tip_sha: str) -> list[str]:
     """Paths of the commits ``new_sha`` brings that ``tip_sha`` does not have.
 
     Strict first: ``rev-list new_sha --not tip_sha``. Only when those touch a
-    protected path is GitHub asked (``reviewed_lookup``, once per slug) and,
-    per rule, the commits reachable from that rule's slug's
-    ``development``/``main`` exempted: they went through a PR. A failed lookup
-    exempts nothing and adds a hint. All arguments are resolved SHAs.
+    protected path is GitHub asked (``reviewed_lookup``, once per slug); a
+    path is reviewed through a slug when only commits reachable from that
+    slug's ``development``/``main`` touch it (they went through a PR). Each
+    rule then honours only its own slug. A failed lookup reviews nothing and
+    adds a hint. All arguments are resolved SHAs.
     """
     strict = range_paths(repo, new_sha, tip_sha)
     owners = path_rule_slugs(repo, strict) if strict else {}
     if not owners:
         return strict
     by_slug, complete = lookup_by_slug(repo, owners, reviewed_lookup)
+    result = IncomingPaths(strict)
     if not complete:  # a partial lookup exempts nothing: strict set + hint
-        result = IncomingPaths(strict)
         result.hint = LOOKUP_FAILED_HINT
         return result
-    live = range_live(
+    reviewed = range_reviewed(
         owners, by_slug, lambda tips: range_paths(repo, new_sha, tip_sha, *tips)
     )
-    result = IncomingPaths(p for p in strict if p not in owners or p in live)
-    result.exempt = frozenset(owners) - live
+    result.reviewed_by = MappingProxyType(reviewed)
+    result.exempt = frozenset(p for p, s in owners.items() if reviewed.get(p) == s)
     result.tips = tuple(dict.fromkeys(t for tips in by_slug.values() for t in tips))
-    result.owners = MappingProxyType(dict(owners))
     result.slug_tips = MappingProxyType(by_slug)
     return result
 
 
-def _stale_derived(
-    repo: Repo, incoming: list[str], tree: str, held: list[str]
-) -> set[str]:
-    """Of *held* (exempt) merge-result paths, those no reviewed tip of their rules has."""
-    if not held:
-        return set()
-    owners = getattr(incoming, "owners", {})
+def _derived_reviewed(
+    repo: Repo, incoming: list[str], tree: str, derived: list[str]
+) -> dict[str, frozenset[str]]:
+    """Slugs each merge-result path stays reviewed through.
+
+    Only slugs the incoming commits are reviewed through qualify, and only
+    when the result's entry equals one of that slug's reviewed tips.
+    """
+    given = getattr(incoming, "reviewed_by", {})
+    candidates = {p: given[p] for p in derived if given.get(p)}
+    if not candidates:
+        return {}
     by_slug = getattr(incoming, "slug_tips", {})
-    return unreviewed_by_rule(repo, tree, owners, by_slug, held)
+    return content_reviewed(repo, tree, candidates, by_slug)
 
 
 def merge_paths(repo: Repo, new_sha: str, head_sha: str) -> list[str]:
     """``git_merge`` paths: the incoming commits' plus the merge result's.
 
-    Paths only reviewed commits touch stay exempt in the merge result too, when
-    their content equals a reviewed tip's of the rules protecting them.
+    A path stays reviewed through a slug only if every source agrees: the
+    incoming commits (``range_reviewed``), the merge result's content
+    (``content_reviewed``), and it is not already staged.
     """
     require_gate_git(repo)
     incoming = incoming_commit_paths(repo, new_sha, head_sha)
-    exempt = getattr(incoming, "exempt", frozenset())
     tree = merge_result_tree(repo, head_sha, new_sha)
     derived = changed_paths(repo, head_sha, tree) if tree else []
-    stale = _stale_derived(
-        repo, incoming, tree or "", [p for p in derived if p in exempt]
-    )
+    from_result = _derived_reviewed(repo, incoming, tree or "", derived)
     # Already-staged changes ride into the merge commit unchecked otherwise.
-    staged = _split(_run(repo, "diff", "--cached", *DIFF_NAMES))
-    result = IncomingPaths(
-        sorted(
-            {
-                *incoming,
-                *staged,
-                *(p for p in derived if p not in exempt or p in stale),
-            }
-        )
-    )
+    staged = set(_split(_run(repo, "diff", "--cached", *DIFF_NAMES)))
+    in_result = set(derived)
+    given = getattr(incoming, "reviewed_by", {})
+    reviewed: dict[str, frozenset[str]] = {}
+    for path, slugs in given.items():
+        kept = from_result.get(path, frozenset()) if path in in_result else slugs
+        if kept and path not in staged:
+            reviewed[path] = kept
+    result = IncomingPaths(sorted({*incoming, *staged, *derived}))
+    result.reviewed_by = MappingProxyType(reviewed)
     result.hint = getattr(incoming, "hint", "")
     return result
 
@@ -267,6 +273,11 @@ def rebase_paths(
         return replayed
     incoming = incoming_commit_paths(repo, new_base, tip)
     result = IncomingPaths(sorted({*replayed, *incoming}))
+    replayed_set = set(replayed)  # replayed commits are never reviewed
+    given = getattr(incoming, "reviewed_by", {})
+    result.reviewed_by = MappingProxyType(
+        {p: s for p, s in given.items() if p not in replayed_set}
+    )
     result.hint = getattr(incoming, "hint", "")
     return result
 

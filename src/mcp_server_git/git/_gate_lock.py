@@ -27,7 +27,11 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from ..identity.refusal import IdentityRefused
+from ..identity.refusal import (
+    GATE_LOCK_TIMEOUT,
+    GATE_LOCK_UNAVAILABLE,
+    IdentityRefused,
+)
 from ..utils.git_import import GitCommandError, Repo
 from ._lock_retry import READ_ONLY_ENV
 from .error_text import clean_git_error_text
@@ -45,8 +49,6 @@ __all__ = [
     "repo_gate_lock",
 ]
 
-GATE_LOCK_TIMEOUT = "GATE_LOCK_TIMEOUT"
-GATE_LOCK_UNAVAILABLE = "GATE_LOCK_UNAVAILABLE"
 LOCK_NAME = "mcp-git-gate.lock"
 WAIT_SECONDS = 30.0
 _POLL = 0.05

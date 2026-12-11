@@ -70,9 +70,35 @@ def _rules_for(repo: Repo) -> tuple[str | None, list[ProtectedRule]]:
     return slug, [r for r in protected if r.repo in lowered]
 
 
-def _hits(rules: list[ProtectedRule], mode: str, paths: list[str]) -> list[str]:
+Reviewed = dict[str, frozenset[str]]
+
+
+def _reviewed_map(raw: Iterable[str]) -> Reviewed:
+    """``{normalized path: slugs it is reviewed through}`` from a path list.
+
+    A path list may carry ``reviewed_by`` (``_rule_exemption.ReviewedPaths``);
+    a plain list reviews nothing.
+    """
+    given = getattr(raw, "reviewed_by", {})
+    return {n: s for p, s in given.items() if (n := normalize_repo_path(p))}
+
+
+def _hits(
+    rules: list[ProtectedRule], mode: str, paths: list[str], reviewed: Reviewed
+) -> list[str]:
+    """Paths a *mode* rule matches, each rule judged on its own.
+
+    A rule does not hit a path reviewed through that rule's own slug.
+    """
     selected = [r for r in rules if r.mode == mode]
-    return [p for p in paths if any(matches_any(r.patterns, p) for r in selected)]
+    return [
+        p
+        for p in paths
+        if any(
+            r.repo not in reviewed.get(p, ()) and matches_any(r.patterns, p)
+            for r in selected
+        )
+    ]
 
 
 def deny_text(hits: list[str]) -> str:
@@ -97,11 +123,12 @@ def check_paths(repo: Repo, paths_fn: Callable[[], Iterable[str]]) -> list[str]:
         return []
     raw = paths_fn()
     paths = sorted({p for p in map(normalize_repo_path, raw) if p})
-    if denied := _hits(rules, "deny", paths):
+    reviewed = _reviewed_map(raw)
+    if denied := _hits(rules, "deny", paths, reviewed):
         # A path list may carry a ``hint`` attribute (e.g. reviewed lookup failed).
         extra = getattr(raw, "hint", "")
         raise _refusal(slug, f"{deny_text(denied)} {extra}".strip())
-    if flagged := _hits(rules, "flag", paths):
+    if flagged := _hits(rules, "flag", paths, reviewed):
         shown = ", ".join(flagged[:_SHOWN])
         logger.warning("Flagged protected path(s) in %s: %s", slug, shown)
         return [f"⚠️  Flagged: {len(flagged)} protected path(s) touched ({shown})"]
@@ -113,13 +140,16 @@ def protected_hits(
 ) -> tuple[list[str], list[str]]:
     """``(deny-matched, flag-matched)`` paths of *paths_fn*; never raises on a match.
 
-    *paths_fn* runs only when a rule applies to this repository.
+    *paths_fn* runs only when a rule applies to this repository. Its result's
+    ``reviewed_by`` (if any) is honoured per rule, as in ``check_paths``.
     """
     rules = _rules_for(repo)[1]
     if not rules:
         return [], []
-    paths = sorted({p for p in map(normalize_repo_path, paths_fn()) if p})
-    return _hits(rules, "deny", paths), _hits(rules, "flag", paths)
+    raw = paths_fn()
+    paths = sorted({p for p in map(normalize_repo_path, raw) if p})
+    reviewed = _reviewed_map(raw)
+    return _hits(rules, "deny", paths, reviewed), _hits(rules, "flag", paths, reviewed)
 
 
 def rule_slugs(repo: Repo) -> list[str]:

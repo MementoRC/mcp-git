@@ -11,15 +11,11 @@ from git import Repo
 
 import mcp_server_git
 from mcp_server_git.git import _gate_lock, _merge_cmd, _rebase_ops
-from mcp_server_git.git._gate_lock import (
-    GATE_LOCK_TIMEOUT,
-    LOCK_NAME,
-    common_dir,
-    repo_gate_lock,
-)
+from mcp_server_git.git._gate_lock import LOCK_NAME, common_dir, repo_gate_lock
 from mcp_server_git.git._merge_cmd import git_merge
 from mcp_server_git.git._protected_paths import gated_call
 from mcp_server_git.git._rebase_ops import git_rebase
+from mcp_server_git.identity.refusal import GATE_LOCK_TIMEOUT
 from mcp_server_git.utils.tool_failure import ToolFailure
 from tests._agent_gate_helpers import install_github, make_repo, protect, write_policy
 from tests.test_agent_gate_history_ops import (
