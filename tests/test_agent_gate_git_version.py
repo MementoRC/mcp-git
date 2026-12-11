@@ -93,6 +93,18 @@ def test_git_version_returns_cached_value_when_probed_twice(repo, monkeypatch):
     assert calls == ["probe"]
 
 
+def test_startup_git_report_returns_version_and_path_when_git_is_on_path():
+    report = _gate_git_version.startup_git_report()
+
+    assert report.startswith("git: git version ")
+    assert " at /" in report
+
+
+def test_gate_status_returns_pick_refusal_when_version_is_2_39():
+    assert "cherry-pick" in _gate_git_version._gate_status((2, 39))
+    assert "ok" in _gate_git_version._gate_status((2, 40))
+
+
 def test_git_version_returns_unknown_uncached_when_probe_fails(repo, monkeypatch):
     results = [(0, 0), (2, 45)]
     monkeypatch.setattr(_gate_git_version, "_cached", None)

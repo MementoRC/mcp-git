@@ -20,6 +20,7 @@ from pathlib import Path
 import click
 from dotenv import load_dotenv
 
+from .git._gate_git_version import startup_git_report
 from .identity.env_policy import scrub_server_env
 from .identity.policy import init_policy
 from .lean.interface import create_git_lean_interface
@@ -101,6 +102,8 @@ def main(
     scrub_server_env()  # strict mode: drop owner tokens after dotenv loading
 
     logger.info("Initializing HTTP Lean Server...")
+    # Always shown (stderr -> journal), whatever the log level: which git runs.
+    click.echo(startup_git_report(), err=True)
 
     # Initialize services
     git_service = None  # Lean interface calls git/operations.py directly

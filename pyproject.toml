@@ -97,6 +97,9 @@ python = ">=3.12"
 aiohttp = ">=3.8.0"
 click = ">=8.1.7"
 gitpython = ">=3.1.43"
+# The protected-path gate needs git >= 2.40 (merge-tree --merge-base), and some
+# hosts ship git 2.39 (Debian 12). `pixi run` puts this git first on PATH.
+git = ">=2.40"
 jsonschema = ">=4.17.0"
 mcp = ">=1.11.0"
 fastmcp = ">=2.11.3,<3"

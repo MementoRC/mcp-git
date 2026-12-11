@@ -10,9 +10,12 @@ so when rules apply an older git is refused rather than checked partially
 
 import logging
 import re
+import shutil
+import subprocess
 
+from ..identity.env_policy import build_child_env
 from ..identity.refusal import PROTECTED_PATH_REFUSED, IdentityRefused
-from ..utils.git_import import GitCommandError, Repo
+from ..utils.git_import import GitCommandError, Repo, git
 from ._lock_retry import READ_ONLY_ENV
 from .error_text import clean_git_error_text
 
@@ -24,6 +27,7 @@ __all__ = [
     "git_version",
     "require_gate_git",
     "reset_version_cache",
+    "startup_git_report",
 ]
 
 MIN_GATE_GIT = (2, 38)  # merge-tree --write-tree: merge, rebase, continue
@@ -39,8 +43,7 @@ def _probe(repo: Repo) -> tuple[int, int]:
     except GitCommandError as exc:
         logger.debug("git --version: %s", clean_git_error_text(exc.stderr, "stderr"))
         return (0, 0)
-    found = _VERSION.search(out)
-    return (int(found.group(1)), int(found.group(2))) if found else (0, 0)
+    return _parse(out)
 
 
 def git_version(repo: Repo) -> tuple[int, int]:
@@ -52,6 +55,41 @@ def git_version(repo: Repo) -> tuple[int, int]:
             return found
         _cached = found
     return _cached
+
+
+def _parse(text: str) -> tuple[int, int]:
+    found = _VERSION.search(text)
+    return (int(found.group(1)), int(found.group(2))) if found else (0, 0)
+
+
+def _gate_status(have: tuple[int, int]) -> str:
+    if have < MIN_GATE_GIT:
+        return "too old: merge, rebase, cherry-pick and continue refused under rules"
+    if have < MIN_PICK_GIT:
+        return "too old for cherry-pick (needs 2.40): refused under rules"
+    return "ok for the protected-path gate"
+
+
+def startup_git_report() -> str:
+    """One line naming the git GitPython runs, its version and the gate's verdict.
+
+    Logged once at server start so the owner can confirm which git is in use.
+    """
+    exe = str(getattr(git.Git, "GIT_PYTHON_GIT_EXECUTABLE", None) or "git")
+    path = shutil.which(exe) or exe
+    try:
+        done = subprocess.run(
+            [path, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+            env=build_child_env(),
+        )
+        text = done.stdout.strip() or done.stderr.strip() or f"exit {done.returncode}"
+    except (OSError, subprocess.SubprocessError) as exc:
+        text = f"unavailable ({exc})"
+    return f"git: {text} at {path} ({_gate_status(_parse(text))})"
 
 
 def reset_version_cache() -> None:
