@@ -42,14 +42,13 @@ class _Snapshot:
     head: str | None = None  # HEAD when the tree was pinned; None if unborn
 
 
-def _err(exc: GitCommandError) -> str:
-    return clean_git_error_text(exc.stderr, "stderr")
-
-
 def _rev(repo: Repo, spec: str) -> str | None:
     try:
         out = repo.git.rev_parse("--verify", "--quiet", spec, env=READ_ONLY_ENV)
-    except GitCommandError:
+    except GitCommandError as exc:
+        logger.debug(
+            "rev-parse %s: %s", spec, clean_git_error_text(exc.stderr, "stderr")
+        )
         return None
     return str(out).strip() or None
 
@@ -57,7 +56,8 @@ def _rev(repo: Repo, spec: str) -> str | None:
 def _ls_tree(repo: Repo, rev: str) -> str:
     try:
         return str(repo.git.ls_tree("-r", "--name-only", "-z", rev, env=READ_ONLY_ENV))
-    except GitCommandError:  # unborn HEAD: nothing in it
+    except GitCommandError as exc:  # unborn HEAD: nothing in it
+        logger.debug("ls-tree %s: %s", rev, clean_git_error_text(exc.stderr, "stderr"))
         return ""
 
 
@@ -78,7 +78,9 @@ def tree_paths(repo: Repo, tree: str, amend: bool = False) -> list[str]:
             "-r", "--no-renames", "--name-only", "-z", base, tree, env=READ_ONLY_ENV
         )
     except GitCommandError as exc:
-        logger.debug("tree diff against %s: %s", base, _err(exc))
+        logger.debug(
+            "tree diff against %s: %s", base, clean_git_error_text(exc.stderr, "stderr")
+        )
         out = _ls_tree(repo, tree) + "\0" + (_ls_tree(repo, "HEAD") if amend else "")
     return _split(out)
 
@@ -101,7 +103,8 @@ def _roll_back(
             repo.git.update_ref("-d", "HEAD", new_head)
         note = "The commit was rolled back."
     except GitCommandError as exc:
-        note = f"ROLLBACK FAILED; HEAD is {new_head}, reset it by hand ({_err(exc)})."
+        why = clean_git_error_text(exc.stderr, "stderr")
+        note = f"ROLLBACK FAILED; HEAD is {new_head}, reset it by hand ({why})."
     hint = f"{refusal.hint} A hook changed the staged tree after the check. {note}"
     return IdentityRefused(
         refusal.code, refusal.target, refusal.identity, hint
@@ -115,7 +118,8 @@ def _sync_index(repo: Repo, checked: str, final: str) -> str:
             repo.git.read_tree(final)
             return ""
     except GitCommandError as exc:
-        logger.warning("index sync after hook change failed: %s", _err(exc))
+        why = clean_git_error_text(exc.stderr, "stderr")
+        logger.warning("index sync after hook change failed: %s", why)
     return "\n⚠️  A hook changed the committed tree; the index changed too, so it was not synced"
 
 
@@ -138,7 +142,8 @@ def _recheck(repo: Repo, snap: _Snapshot, result: str, warnings: list[str]) -> s
             PROTECTED_PATH_REFUSED,
             None,
             None,
-            f"could not check the paths a hook changed ({_err(exc)})",
+            "could not check the paths a hook changed "
+            f"({clean_git_error_text(exc.stderr, 'stderr')})",
         )
         return _roll_back(repo, snap.head, head, unchecked)
     return result + _sync_index(repo, snap.tree or "", final)
@@ -155,7 +160,8 @@ def _pinned(
         try:
             repo.git.read_tree(snap.tree, env=env)
         except GitCommandError as exc:
-            return fail(f"❌ Commit failed: cannot snapshot the index: {_err(exc)}")
+            why = clean_git_error_text(exc.stderr, "stderr")
+            return fail(f"❌ Commit failed: cannot snapshot the index: {why}")
         result = commit(env)
     if isinstance(result, ToolFailure):
         return result
@@ -175,7 +181,8 @@ def snapshot_commit(
     except IdentityRefused as refusal:
         return refusal.as_failure()
     except GitCommandError as exc:  # e.g. an unmerged index cannot be written
-        return fail(f"❌ Commit failed: cannot snapshot the index: {_err(exc)}")
+        why = clean_git_error_text(exc.stderr, "stderr")
+        return fail(f"❌ Commit failed: cannot snapshot the index: {why}")
     if snap.tree is None:
         result = commit(None)
     else:
