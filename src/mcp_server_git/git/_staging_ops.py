@@ -8,6 +8,7 @@ from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
 from ._add_report import describe_add_result, staged_status
 from ._gate_early import add_paths
+from ._head_move_gate import gated_head_move
 from ._lock_retry import READ_ONLY_ENV
 from ._protected_paths import gated_call
 from .error_text import clean_git_error_text
@@ -304,7 +305,7 @@ def git_reset(
         if target:
             # Validate target exists
             try:
-                repo.git.rev_parse(target)
+                repo.git.rev_parse("--verify", "--end-of-options", target)
             except GitCommandError:
                 return fail(f"❌ Target '{target}' does not exist")
 
@@ -312,15 +313,30 @@ def git_reset(
         if missing_file:
             return missing_file
 
-        reset_args = _build_reset_args(mode, target, files)
-        status_before = _reset_status_before(repo, mode)
-        repo.git.reset(*reset_args)
-        return _reset_success_message(mode, target, files, status_before)
+        if target and not files:  # HEAD moves: check the incoming commits
+            return gated_head_move(
+                repo, target, lambda sha: _run_reset(repo, mode, target, sha, files)
+            )
+        return _run_reset(repo, mode, target, target, files)
 
     except GitCommandError as e:
         return fail(f"❌ Reset failed: {clean_git_error_text(e.stderr, 'stderr')}")
     except Exception as e:
         return fail(f"❌ Reset error: {str(e)}")
+
+
+def _run_reset(
+    repo: Repo,
+    mode: str | None,
+    target: str | None,
+    resolved: str | None,
+    files: list[str] | None,
+) -> str:
+    """Run the reset on *resolved* (the SHA *target* named) and describe it."""
+    reset_args = _build_reset_args(mode, resolved, files)
+    status_before = _reset_status_before(repo, mode)
+    repo.git.reset(*reset_args)
+    return _reset_success_message(mode, target, files, status_before)
 
 
 _VALID_RESET_MODES = ["soft", "mixed", "hard"]

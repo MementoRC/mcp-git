@@ -10,6 +10,7 @@ import re
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
 from ._gate_early import pathspec_paths
+from ._head_move_gate import gated_head_move
 from ._protected_paths import gated_call
 from ._ref_validation import DANGEROUS_CHARS
 from ._ref_validation import validate_ref as _validate_ref
@@ -89,6 +90,11 @@ def _git_restore(repo: Repo, files: list[str], staged: bool, source: str | None)
         return fail(f"❌ Error during restore: {str(e)}")
 
 
+def _force_branch(repo: Repo, branch_name: str, sha: str, target: str | None) -> str:
+    repo.git.branch("-f", branch_name, sha)
+    return f"✅ Updated branch '{branch_name}' → {target}"
+
+
 def git_branch_update(
     repo: Repo,
     branch_name: str,
@@ -116,9 +122,11 @@ def git_branch_update(
             flag = "-D" if force else "-d"
             repo.git.branch(flag, branch_name)
             return f"✅ Deleted branch '{branch_name}'"
-        else:
-            repo.git.branch("-f", branch_name, target)
-            return f"✅ Updated branch '{branch_name}' → {target}"
+        return gated_head_move(
+            repo,
+            target or "",
+            lambda sha: _force_branch(repo, branch_name, sha, target),
+        )
 
     except GitCommandError as e:
         stderr = _clean_git_error_text(e.stderr, "stderr")
@@ -303,12 +311,18 @@ def git_worktree_add(
 
     try:
         start_point = commit_ish if commit_ish is not None else branch
-        args = _build_worktree_add_args(worktree_path, new_branch, start_point, force)
 
-        repo.git.worktree(*args)
+        def add(sha: str | None) -> str:
+            pinned = sha if sha and (new_branch or commit_ish) else start_point
+            args = _build_worktree_add_args(worktree_path, new_branch, pinned, force)
+            repo.git.worktree(*args)
+            suffix = _describe_worktree_add(branch, new_branch, commit_ish, start_point)
+            return f"✅ Worktree added at {worktree_path}{suffix}"
 
-        suffix = _describe_worktree_add(branch, new_branch, commit_ish, start_point)
-        return f"✅ Worktree added at {worktree_path}{suffix}"
+        if not start_point:  # starts at HEAD: nothing new comes in
+            return add(None)
+        # The new worktree starts at the start point: check its commits and tree.
+        return gated_head_move(repo, start_point, add, with_tree=True)
 
     except GitCommandError as e:
         stderr = _clean_git_error_text(e.stderr, "stderr")

@@ -12,6 +12,8 @@ import pytest
 from mcp_server_git.git.operations_extended import git_branch_update
 from mcp_server_git.utils.git_import import GitCommandError
 
+pytestmark = pytest.mark.usefixtures("passthrough_head_move")
+
 
 class TestGitBranchUpdateSuccess:
     """Test successful git_branch_update scenarios."""

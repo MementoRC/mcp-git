@@ -18,6 +18,8 @@ from mcp_server_git.git.operations_extended import (
 from mcp_server_git.utils.git_import import GitCommandError, Repo
 from mcp_server_git.utils.tool_failure import ToolFailure
 
+pytestmark = pytest.mark.usefixtures("passthrough_head_move")
+
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Repo:

@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
+from ._head_move_gate import gated_head_move
 from ._ignored_guard import ignored_overwrite_failure
 from ._lock_retry import run_index_op
 from .error_text import clean_git_error_text
@@ -85,6 +86,14 @@ def git_create_branch(
             if effective_base not in all_branches:
                 return fail(f"❌ Base branch '{effective_base}' not found")
 
+            if checkout:  # HEAD moves onto the start point: check what it brings in
+                return gated_head_move(
+                    repo,
+                    effective_base,
+                    lambda sha: _checkout_new_branch(
+                        repo, repo.create_head(branch_name, sha), branch_name
+                    ),
+                )
             new_head = repo.create_head(branch_name, effective_base)
         else:
             new_head = repo.create_head(branch_name)
@@ -135,6 +144,25 @@ def _checkout_orphan(repo: Repo, branch_name: str) -> str:
     )
 
 
+def _switch(
+    repo: Repo,
+    args: list[str],
+    ref: str,
+    sha: str,
+    success: str,
+    allow_overwrite_ignored: bool,
+) -> str:
+    """Run the planned checkout; a start point named by *ref* is pinned to *sha*."""
+    blocked = ignored_overwrite_failure(
+        repo, ref, "switch to", allow=allow_overwrite_ignored
+    )
+    if blocked:
+        return blocked
+    pinned = [sha if arg == ref and len(args) > 1 else arg for arg in args]
+    repo.git.checkout(*pinned)
+    return success
+
+
 def git_checkout(
     repo: Repo,
     branch_name: str,
@@ -155,13 +183,11 @@ def git_checkout(
         if isinstance(plan, str):
             return plan
         args, ref, success = plan
-        blocked = ignored_overwrite_failure(
-            repo, ref, "switch to", allow=allow_overwrite_ignored
+        return gated_head_move(
+            repo,
+            ref,
+            lambda sha: _switch(repo, args, ref, sha, success, allow_overwrite_ignored),
         )
-        if blocked:
-            return blocked
-        repo.git.checkout(*args)
-        return success
 
     except GitCommandError as e:
         return fail(f"❌ Checkout failed: {clean_git_error_text(e.stderr, 'stderr')}")
