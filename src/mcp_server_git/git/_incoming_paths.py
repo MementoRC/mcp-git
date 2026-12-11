@@ -14,7 +14,12 @@ from pathlib import Path
 from ..identity.refusal import PROTECTED_PATH_REFUSED, IdentityRefused
 from ..utils.git_import import GitCommandError, Repo
 from ._lock_retry import READ_ONLY_ENV
-from ._merge_result_paths import changed_paths, merge_result_tree, pick_result_paths
+from ._merge_result_paths import (
+    DIR_RENAMES,
+    changed_paths,
+    merge_result_tree,
+    pick_result_paths,
+)
 from ._protected_paths import rule_slugs, touches_protected
 from ._reviewed_content import unreviewed_content_paths
 from ._reviewed_refs import LOOKUP_FAILED_HINT, reviewed_lookup
@@ -56,9 +61,6 @@ _NO_COMMIT_COMMANDS = {
     "b",
     "noop",
 }
-# Git's default, pinned so a user config cannot move incoming files into a
-# protected directory by directory-rename detection.
-DIR_RENAMES = ["-c", "merge.directoryRenames=conflict"]
 
 
 def _refuse(detail: str) -> IdentityRefused:
@@ -218,7 +220,11 @@ class IncomingPaths(list[str]):
 
 
 def _range_paths(repo: Repo, new_sha: str, *not_shas: str) -> list[str]:
-    revs = _run(repo, "rev-list", new_sha, "--not", *not_shas).split()
+    # --no-replace-objects: a locally forged refs/replace/<tip> must not rewrite
+    # the ancestry the reviewed-tip exemption is computed from.
+    revs = _run(
+        repo, "--no-replace-objects", "rev-list", new_sha, "--not", *not_shas
+    ).split()
     return sorted({p for sha in revs for p in _range_commit_paths(repo, sha)})
 
 
@@ -235,13 +241,15 @@ def incoming_commit_paths(repo: Repo, new_sha: str, tip_sha: str) -> list[str]:
     if not strict or not touches_protected(repo, strict):
         return strict
     tips, complete = reviewed_lookup(repo, rule_slugs(repo))
+    if not complete:  # a partial lookup exempts nothing: strict set + hint
+        result = IncomingPaths(strict)
+        result.hint = LOOKUP_FAILED_HINT
+        return result
     result = IncomingPaths(
         _range_paths(repo, new_sha, tip_sha, *tips) if tips else strict
     )
     result.exempt = frozenset(strict) - frozenset(result)
     result.tips = tuple(tips)
-    if not complete:
-        result.hint = LOOKUP_FAILED_HINT
     return result
 
 
@@ -260,8 +268,16 @@ def merge_paths(repo: Repo, new_sha: str, head_sha: str) -> list[str]:
         if tree and held
         else set()
     )
+    # Already-staged changes ride into the merge commit unchecked otherwise.
+    staged = _split(_run(repo, "diff", "--cached", *_DIFF))
     result = IncomingPaths(
-        sorted({*incoming, *(p for p in derived if p not in exempt or p in stale)})
+        sorted(
+            {
+                *incoming,
+                *staged,
+                *(p for p in derived if p not in exempt or p in stale),
+            }
+        )
     )
     result.hint = getattr(incoming, "hint", "")
     return result

@@ -149,11 +149,13 @@ def gated_call(
     return result
 
 
-def staged_paths(repo: Repo, amend: bool = False) -> list[str]:
+def staged_paths(repo: Repo, amend: bool = False, strict: bool = False) -> list[str]:
     """Paths the next commit changes: renames count both sides, deletions too.
 
     With *amend* the diff is against ``HEAD^``. When no diff base exists (an
-    unborn branch, a root commit) every staged path is returned.
+    unborn branch, a root commit) every staged path is returned. With *strict*
+    a failed diff raises ``GitCommandError`` instead (the index listing cannot
+    show a staged deletion).
     """
     args = ["--cached", "--no-renames", "--name-only", "-z"]
     if amend:
@@ -161,6 +163,8 @@ def staged_paths(repo: Repo, amend: bool = False) -> list[str]:
     try:
         out = repo.git.diff(*args, env=READ_ONLY_ENV)
     except GitCommandError as exc:  # no diff base: list the whole index instead
+        if strict:
+            raise
         logger.debug("staged diff: %s", clean_git_error_text(exc.stderr, "stderr"))
         out = repo.git.ls_files("--cached", "-z")
         out += "\0" + _head_tree_paths(repo, amend)

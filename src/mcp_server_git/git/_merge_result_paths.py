@@ -25,6 +25,9 @@ __all__ = [
     "pick_result_paths",
 ]
 
+# Pinned to what the real merge runs with (run_replaying), so the preview and
+# the merge agree whatever the repository's own config says.
+DIR_RENAMES = ["-c", "merge.directoryRenames=conflict"]
 _MERGE_TREE = (2, 38)  # ``merge-tree --write-tree``
 _MERGE_BASE = (2, 40)  # ``merge-tree --merge-base=<commit>``
 _VERSION = re.compile(r"(\d+)\.(\d+)")
@@ -55,7 +58,14 @@ def _result_tree(repo: Repo, *args: str) -> str:
     """The tree ``merge-tree`` prints; exit 1 (conflicts) still prints one."""
     try:
         status, out, err = repo.git.execute(
-            ["git", "merge-tree", "--write-tree", "--no-messages", *args],
+            [
+                "git",
+                *DIR_RENAMES,
+                "merge-tree",
+                "--write-tree",
+                "--no-messages",
+                *args,
+            ],
             env=READ_ONLY_ENV,
             with_extended_output=True,
             with_exceptions=False,

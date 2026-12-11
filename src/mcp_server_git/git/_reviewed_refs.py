@@ -158,12 +158,16 @@ def _slug_tips(slug: str) -> tuple[str, ...] | None:
         hit = _cache.get(key)
         if hit and time.monotonic() - hit[0] < _TTL:
             return hit[1]
+        started = time.monotonic()  # stamps the entry: when the lookup began
         tips = _ls_remote(url, auth)
     except (IdentityRefused, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         logger.warning("reviewed-tip lookup for %s failed: %s", slug, exc)
         return None
-    _cache[key] = (time.monotonic(), tips)
-    return tips
+    newer = _cache.get(key)
+    if newer is None or newer[0] <= started:  # a slower, older lookup never wins
+        _cache[key] = (started, tips)
+        return tips
+    return newer[1]
 
 
 def _commit_exists(repo: Repo, sha: str) -> bool:

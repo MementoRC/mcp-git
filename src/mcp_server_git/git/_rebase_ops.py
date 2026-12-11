@@ -376,7 +376,7 @@ def _describe_continue_failure(
 def _continue_paths(repo: Repo, operation: str) -> list[str]:
     """Staged paths, plus the commits a rebase/cherry-pick still has to replay."""
     try:
-        paths = staged_paths(repo)
+        paths = staged_paths(repo, strict=True)
     except GitCommandError as exc:
         raise IdentityRefused(
             PROTECTED_PATH_REFUSED,

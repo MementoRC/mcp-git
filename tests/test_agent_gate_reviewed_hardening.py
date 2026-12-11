@@ -203,6 +203,37 @@ def test_git_merge_refuses_with_hint_when_strict_and_url_is_not_github(
     assert _head(repo) == before
 
 
+def test_git_merge_refuses_when_staged_change_touches_protected_path_and_incoming_is_clean(
+    repo,
+):
+    _branch(repo, "side", "plain.txt")
+    _write(repo, LOCKED)
+    repo.git.add(LOCKED)
+    before = _head(repo)
+
+    _assert_refused(git_merge(repo, "side"))
+
+    assert _head(repo) == before
+
+
+def test_slug_tips_keeps_newer_entry_when_older_lookup_finishes_last(repo, monkeypatch):
+    newer = ("n" * 40,)
+
+    def _slow_older(url, auth):
+        key = next(iter(_reviewed_refs._cache), None)
+        assert key is None
+        _reviewed_refs._cache[(SLUG, url, "")] = (
+            _reviewed_refs.time.monotonic() + 1,
+            newer,
+        )
+        return ("o" * 40,)
+
+    monkeypatch.setattr(_reviewed_refs, "_ls_remote", _slow_older)
+
+    assert _reviewed_refs._slug_tips(SLUG) == newer
+    assert next(iter(_reviewed_refs._cache.values()))[1] == newer
+
+
 def _rebase_dir(repo: Repo):
     path = _git_path(repo, "rebase-merge")
     path.mkdir(exist_ok=True)
