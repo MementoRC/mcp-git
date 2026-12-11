@@ -20,6 +20,7 @@ from ._incoming_paths import (
 )
 from ._merge_cmd import git_merge
 from ._protected_paths import gated_call, staged_paths
+from ._rebase_postcheck import continue_guarded, pick_guarded, replay_guarded
 from .error_text import clean_git_error_text
 
 logger = logging.getLogger(__name__)
@@ -234,7 +235,13 @@ def git_rebase(
         result = gated_call(
             repo,
             lambda: rebase_paths(repo, upstream, tip, root, new_base),
-            lambda: _run_rebase(repo, args),
+            lambda: replay_guarded(
+                repo,
+                tip,
+                f"refs/heads/{branch or current_branch}",
+                "rebase",
+                lambda: _run_rebase(repo, args),
+            ),
         )
         if isinstance(result, ToolFailure):
             return result
@@ -295,10 +302,14 @@ def git_cherry_pick(
             return options
         # Resolve once: the SHAs checked are the SHAs picked (oldest first).
         shas = expand_pick_spec(repo, commit_hash)
+
+        def pick() -> str:
+            return run_replaying(repo, "cherry-pick", *options, *shas)
+
         result = gated_call(
             repo,
             lambda: cherry_pick_paths(repo, shas, mainline),
-            lambda: run_replaying(repo, "cherry-pick", *options, *shas),
+            pick if no_commit else lambda: pick_guarded(repo, pick),
         )
         if isinstance(result, ToolFailure):
             return result
@@ -413,6 +424,13 @@ def _run_continue(repo: Repo, operation: str) -> str:
     return _describe_continue_failure(result, operation)
 
 
+def _continue_run(repo: Repo, operation: str) -> str:
+    """Continue; a finished rebase is then checked against the pre-rebase tip."""
+    if operation != "rebase":
+        return _run_continue(repo, operation)
+    return continue_guarded(repo, lambda: _run_continue(repo, operation))
+
+
 def git_continue(repo: Repo, operation: str) -> str:
     """Continue operations after resolving conflicts
 
@@ -430,7 +448,7 @@ def git_continue(repo: Repo, operation: str) -> str:
         return gated_call(
             repo,
             lambda: _continue_paths(repo, operation),
-            lambda: _run_continue(repo, operation),
+            lambda: _continue_run(repo, operation),
         )
 
     except subprocess.TimeoutExpired:

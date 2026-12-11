@@ -29,7 +29,9 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "check_paths",
     "check_pull",
+    "deny_text",
     "gated_call",
+    "protected_hits",
     "rule_slugs",
     "staged_paths",
     "touches_protected",
@@ -70,7 +72,7 @@ def _hits(rules: list[ProtectedRule], mode: str, paths: list[str]) -> list[str]:
     return [p for p in paths if any(matches_any(r.patterns, p) for r in selected)]
 
 
-def _deny_text(hits: list[str]) -> str:
+def deny_text(hits: list[str]) -> str:
     shown = ", ".join(hits[:_SHOWN])
     more = f" (and {len(hits) - _SHOWN} more)" if len(hits) > _SHOWN else ""
     return (
@@ -95,12 +97,26 @@ def check_paths(repo: Repo, paths_fn: Callable[[], Iterable[str]]) -> list[str]:
     if denied := _hits(rules, "deny", paths):
         # A path list may carry a ``hint`` attribute (e.g. reviewed lookup failed).
         extra = getattr(raw, "hint", "")
-        raise _refusal(slug, f"{_deny_text(denied)} {extra}".strip())
+        raise _refusal(slug, f"{deny_text(denied)} {extra}".strip())
     if flagged := _hits(rules, "flag", paths):
         shown = ", ".join(flagged[:_SHOWN])
         logger.warning("Flagged protected path(s) in %s: %s", slug, shown)
         return [f"⚠️  Flagged: {len(flagged)} protected path(s) touched ({shown})"]
     return []
+
+
+def protected_hits(
+    repo: Repo, paths_fn: Callable[[], Iterable[str]]
+) -> tuple[list[str], list[str]]:
+    """``(deny-matched, flag-matched)`` paths of *paths_fn*; never raises on a match.
+
+    *paths_fn* runs only when a rule applies to this repository.
+    """
+    rules = _rules_for(repo)[1]
+    if not rules:
+        return [], []
+    paths = sorted({p for p in map(normalize_repo_path, paths_fn()) if p})
+    return _hits(rules, "deny", paths), _hits(rules, "flag", paths)
 
 
 def rule_slugs(repo: Repo) -> list[str]:
