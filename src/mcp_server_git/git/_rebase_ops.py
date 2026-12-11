@@ -8,6 +8,7 @@ from ..identity.refusal import PROTECTED_PATH_REFUSED, IdentityRefused
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import ToolFailure, fail
 from ._commit_ops import signing_enforced
+from ._gate_git_version import require_gate_git
 from ._gpg import resolve_gpg_key
 from ._incoming_paths import (
     DIR_RENAMES,
@@ -184,6 +185,30 @@ def _branch_tip(repo: Repo, branch: str) -> str:
     return tip
 
 
+def _rebase_unmoved(
+    repo: Repo, branch: str | None, tip: str, args: list[str | None]
+) -> str:
+    """Rebase only if ``branch`` (or HEAD) still points at the checked *tip*.
+
+    Runs inside ``gated_call``'s repository lock, so a branch moved between the
+    check and here is refused, and no mcp-git call can move it until git runs.
+    """
+    name = branch or "HEAD"
+    try:
+        now = _branch_tip(repo, branch) if branch else resolve_commit(repo, "HEAD")
+    except ValueError as exc:
+        now = f"unresolvable ({exc})"
+    if now != tip:
+        return IdentityRefused(
+            PROTECTED_PATH_REFUSED,
+            None,
+            None,
+            f"'{name}' moved after the protected-path check (checked {tip[:12]}, "
+            f"now {now[:12]}); refusing the rebase. Retry it.",
+        ).as_failure()
+    return _run_rebase(repo, args)
+
+
 def git_rebase(
     repo: Repo,
     target_branch: str | None = None,
@@ -229,8 +254,8 @@ def git_rebase(
         upstream = fork_sha if onto else target_sha
         new_base = onto_sha or target_sha
         # The checked tip is the SHA of ``branch`` (or HEAD) resolved now. ``branch``
-        # is still passed by NAME (a SHA would detach HEAD), so residual risk: the
-        # branch could move between this resolution and git's own lookup.
+        # is passed by NAME (a SHA would detach HEAD), so it is re-verified inside
+        # the gate lock just before git runs (_rebase_unmoved).
         tip = _branch_tip(repo, branch) if branch else resolve_commit(repo, "HEAD")
         result = gated_call(
             repo,
@@ -240,7 +265,7 @@ def git_rebase(
                 tip,
                 f"refs/heads/{branch or current_branch}",
                 "rebase",
-                lambda: _run_rebase(repo, args),
+                lambda: _rebase_unmoved(repo, branch, tip, args),
             ),
         )
         if isinstance(result, ToolFailure):
@@ -386,6 +411,7 @@ def _describe_continue_failure(
 
 def _continue_paths(repo: Repo, operation: str) -> list[str]:
     """Staged paths, plus the commits a rebase/cherry-pick still has to replay."""
+    require_gate_git(repo, operation=f"{operation} --continue")
     try:
         paths = staged_paths(repo, strict=True)
     except GitCommandError as exc:

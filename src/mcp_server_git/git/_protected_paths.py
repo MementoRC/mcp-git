@@ -9,6 +9,7 @@ rules the check returns before it touches the repository.
 
 import logging
 from collections.abc import Callable, Iterable
+from contextlib import ExitStack
 
 from ..identity.agent_gate import (
     AgentGatePolicyError,
@@ -20,6 +21,7 @@ from ..identity.agent_gate import (
 from ..identity.refusal import PROTECTED_PATH_REFUSED, IdentityRefused
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import ToolFailure
+from ._gate_lock import repo_gate_lock
 from ._gate_slug import repo_slugs
 from ._lock_retry import READ_ONLY_ENV
 from .error_text import clean_git_error_text
@@ -31,6 +33,7 @@ __all__ = [
     "check_pull",
     "deny_text",
     "gated_call",
+    "path_rule_slugs",
     "protected_hits",
     "rule_slugs",
     "staged_paths",
@@ -124,6 +127,24 @@ def rule_slugs(repo: Repo) -> list[str]:
     return sorted({r.repo for r in _rules_for(repo)[1]})
 
 
+def path_rule_slugs(repo: Repo, paths: Iterable[str]) -> dict[str, frozenset[str]]:
+    """``{path: slugs of the rules matching it}`` for the protected ones of *paths*.
+
+    Keys are the paths as given; a reviewed exemption is computed per rule, only
+    through the reviewed tips of the slugs of the rules that protect a path.
+    """
+    rules = _rules_for(repo)[1]
+    owners: dict[str, frozenset[str]] = {}
+    for path in paths:
+        norm = normalize_repo_path(path)
+        slugs = frozenset(
+            r.repo for r in rules if norm and matches_any(r.patterns, norm)
+        )
+        if slugs:
+            owners[path] = slugs
+    return owners
+
+
 def touches_protected(repo: Repo, paths: Iterable[str]) -> bool:
     """Whether any of *paths* matches a rule (deny or flag) that applies to *repo*."""
     rules = _rules_for(repo)[1]
@@ -151,10 +172,9 @@ def check_pull(repo: Repo) -> list[str]:
     return []
 
 
-def gated_call(
+def _checked_run(
     repo: Repo, paths_fn: Callable[[], Iterable[str]], run: Callable[[], str]
 ) -> str:
-    """Run *run* after the protected-path check; append any flag warnings."""
     try:
         warnings = check_paths(repo, paths_fn)
     except IdentityRefused as refusal:
@@ -163,6 +183,30 @@ def gated_call(
     if warnings and not isinstance(result, ToolFailure):
         return "\n".join([result, *warnings])
     return result
+
+
+def gated_call(
+    repo: Repo, paths_fn: Callable[[], Iterable[str]], run: Callable[[], str]
+) -> str:
+    """Run *run* after the protected-path check; append any flag warnings.
+
+    When rules apply to *repo*, check, *run* and any post-check inside it hold
+    the repository gate lock (``repo_gate_lock``, reentrant), so another
+    mcp-git call cannot move refs between the check and the act. A lock that
+    cannot be taken in time refuses (``GATE_LOCK_TIMEOUT``).
+    """
+    try:
+        rules = _rules_for(repo)[1]
+    except IdentityRefused as refusal:
+        return refusal.as_failure()
+    if not rules:
+        return _checked_run(repo, paths_fn, run)
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(repo_gate_lock(repo))
+        except IdentityRefused as refusal:
+            return refusal.as_failure()
+        return _checked_run(repo, paths_fn, run)
 
 
 def staged_paths(repo: Repo, amend: bool = False, strict: bool = False) -> list[str]:

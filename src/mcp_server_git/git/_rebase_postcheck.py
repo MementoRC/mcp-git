@@ -18,9 +18,9 @@ from ..identity.refusal import PROTECTED_PATH_REFUSED, IdentityRefused
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import ToolFailure
 from ._lock_retry import READ_ONLY_ENV
-from ._protected_paths import deny_text, protected_hits, rule_slugs
-from ._reviewed_content import unreviewed_content_paths
+from ._protected_paths import deny_text, path_rule_slugs, protected_hits, rule_slugs
 from ._reviewed_refs import LOOKUP_FAILED_HINT, reviewed_lookup
+from ._rule_exemption import lookup_by_slug, unreviewed_by_rule
 from .error_text import clean_git_error_text
 
 __all__ = ["continue_guarded", "pick_guarded", "replay_guarded"]
@@ -66,13 +66,17 @@ def _changed_to_head(repo: Repo, old_tip: str) -> list[str]:
 
 
 def _unreviewed(repo: Repo, paths: list[str]) -> tuple[set[str], str]:
-    """Of *paths*, those whose entry in HEAD matches no reviewed tip's entry."""
+    """Of *paths*, those whose entry in HEAD matches no reviewed tip's entry.
+
+    Per rule: only the tips of the slugs whose rules protect a path count.
+    """
     if not paths:
         return set(), ""
-    tips, complete = reviewed_lookup(repo, rule_slugs(repo))
+    owners = path_rule_slugs(repo, paths)
+    by_slug, complete = lookup_by_slug(repo, owners, reviewed_lookup)
     if not complete:  # a partial lookup exempts nothing
         return set(paths), LOOKUP_FAILED_HINT
-    return unreviewed_content_paths(repo, "HEAD", tips, paths), ""
+    return unreviewed_by_rule(repo, "HEAD", owners, by_slug, paths), ""
 
 
 def _verify(repo: Repo, old_tip: str) -> tuple[list[str], list[str], str]:

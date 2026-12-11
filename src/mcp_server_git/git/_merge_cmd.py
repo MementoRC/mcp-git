@@ -3,6 +3,7 @@
 import subprocess
 
 from ..identity.env_policy import build_child_env
+from ..identity.refusal import PROTECTED_PATH_REFUSED, IdentityRefused
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import ToolFailure, fail
 from ._ignored_guard import ignored_overwrite_failure
@@ -87,6 +88,23 @@ def _head_sha(repo: Repo) -> str:
     return repo.git.rev_parse("HEAD").strip()
 
 
+def _merge_unmoved(repo: Repo, head_before: str, argv: list[str]) -> str:
+    """Merge only if HEAD is still the commit the check previewed the merge on.
+
+    Runs inside ``gated_call``'s repository lock (closes the check-then-act window).
+    """
+    now = _head_sha(repo)
+    if now != head_before:
+        return IdentityRefused(
+            PROTECTED_PATH_REFUSED,
+            None,
+            None,
+            f"HEAD moved after the protected-path check (checked "
+            f"{head_before[:12]}, now {now[:12]}); refusing the merge. Retry it.",
+        ).as_failure()
+    return run_replaying(repo, "merge", *argv)
+
+
 def _signature_report(repo: Repo, head_before: str) -> str:
     """Signing status line for a merge commit created by this call, else ''."""
     head = _head_sha(repo)
@@ -168,7 +186,7 @@ def git_merge(
         result = gated_call(
             repo,
             lambda: merge_paths(repo, sha, head_before),
-            lambda: run_replaying(repo, "merge", *argv),
+            lambda: _merge_unmoved(repo, head_before, argv),
         )
         if isinstance(result, ToolFailure):
             return result
