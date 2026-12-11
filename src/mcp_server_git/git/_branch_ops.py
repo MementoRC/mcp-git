@@ -9,6 +9,7 @@ from ..utils.tool_failure import fail
 from ._head_move_gate import gated_head_move
 from ._ignored_guard import ignored_overwrite_failure
 from ._lock_retry import run_index_op
+from ._pinned_checkout import head_state, verify_checkout
 from .error_text import clean_git_error_text
 
 logger = logging.getLogger(__name__)
@@ -159,8 +160,10 @@ def _switch(
     if blocked:
         return blocked
     pinned = [sha if arg == ref and len(args) > 1 else arg for arg in args]
+    before = head_state(repo)
     repo.git.checkout(*pinned)
-    return success
+    # A bare name is re-resolved by git: HEAD must still be the checked SHA.
+    return verify_checkout(repo, sha, before) or success
 
 
 def git_checkout(

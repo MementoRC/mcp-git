@@ -14,6 +14,7 @@ from ._head_move_gate import gated_head_move
 from ._protected_paths import gated_call
 from ._ref_validation import DANGEROUS_CHARS
 from ._ref_validation import validate_ref as _validate_ref
+from ._worktree_dwim import add_tracking_worktree, remote_tracking_ref
 from .error_text import clean_git_error_text
 from .merge_parse import (
     parse_merge_tree_output,
@@ -319,6 +320,20 @@ def git_worktree_add(
             suffix = _describe_worktree_add(branch, new_branch, commit_ish, start_point)
             return f"✅ Worktree added at {worktree_path}{suffix}"
 
+        tracking = (
+            remote_tracking_ref(repo, branch)
+            if branch and not new_branch and commit_ish is None
+            else None
+        )
+        if branch and tracking:  # remote-only branch: git would create a tracking one
+            return gated_head_move(
+                repo,
+                tracking,
+                lambda sha: add_tracking_worktree(
+                    repo, worktree_path, branch, tracking, sha, force
+                ),
+                with_tree=True,
+            )
         if not start_point:  # starts at HEAD: nothing new comes in
             return add(None)
         # The new worktree starts at the start point: check its commits and tree.

@@ -68,6 +68,7 @@ def passthrough_head_move(monkeypatch: pytest.MonkeyPatch) -> None:
         "gated_head_move",
         lambda repo, ref, run, with_tree=False: run(ref),
     )
+    monkeypatch.setattr(operations_extended, "remote_tracking_ref", lambda r, n: None)
 
 
 _FAKE_GPG = """#!/bin/sh
