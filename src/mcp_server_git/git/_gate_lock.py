@@ -17,7 +17,8 @@ is never deleted: unlinking a lock file races with a waiter that already
 opened it, and an empty file in the git dir costs nothing.
 
 It does not stop a plain ``git`` process run outside mcp-git; those take no
-lock. Without ``fcntl`` (Windows) only the in-process layer applies.
+lock. Without ``fcntl`` (Windows) there is no cross-process layer, so taking
+the lock refuses (``GATE_LOCK_UNAVAILABLE``, fail closed).
 """
 
 import os
@@ -102,20 +103,26 @@ def common_dir(repo: Repo) -> Path:
         ).strip()
     except GitCommandError as exc:
         raise _unavailable(clean_git_error_text(exc.stderr, "stderr")) from exc
-    path = Path(out)
-    if not path.is_absolute():
-        path = Path(str(repo.working_dir)) / path
-    return path.resolve()
+    except OSError as exc:  # git missing or not runnable
+        raise _unavailable(str(exc)) from exc
+    try:
+        path = Path(out)
+        if not path.is_absolute():
+            path = Path(str(repo.working_dir)) / path
+        return path.resolve()
+    except (OSError, RuntimeError) as exc:
+        raise _unavailable(str(exc)) from exc
 
 
 def _flock(lock: Path, deadline: float, waited: float) -> int:
     """An fd holding an exclusive flock on *lock*; polls until *deadline*."""
+    if fcntl is None:
+        # No cross-process lock (Windows): refuse rather than gate unserialized.
+        raise _unavailable("no cross-process file lock on this platform")
     try:
         fd = os.open(lock, os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0), 0o644)
     except OSError as exc:
         raise _unavailable(str(exc)) from exc
-    if fcntl is None:  # pragma: no cover - Windows: in-process layer only
-        return fd
     try:
         while True:
             try:
@@ -125,6 +132,8 @@ def _flock(lock: Path, deadline: float, waited: float) -> int:
                 if time.monotonic() >= deadline:
                     raise _timeout(lock, waited) from None
                 time.sleep(_POLL)
+            except OSError as exc:
+                raise _unavailable(str(exc)) from exc
     except BaseException:
         os.close(fd)
         raise

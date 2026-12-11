@@ -7,9 +7,11 @@ does an unresolvable repo slug once any ``[[protected]]`` rule exists. With no
 rules the check returns before it touches the repository.
 """
 
+import functools
 import logging
 from collections.abc import Callable, Iterable
 from contextlib import ExitStack
+from typing import Any
 
 from ..identity.agent_gate import (
     AgentGatePolicyError,
@@ -31,11 +33,13 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "check_paths",
     "check_pull",
+    "current_branch_name",
     "deny_text",
     "gated_call",
     "path_rule_slugs",
     "protected_hits",
     "rule_slugs",
+    "serialized",
     "staged_paths",
     "touches_protected",
 ]
@@ -237,6 +241,42 @@ def gated_call(
         except IdentityRefused as refusal:
             return refusal.as_failure()
         return _checked_run(repo, paths_fn, run)
+
+
+def current_branch_name(repo: Repo) -> str | None:
+    """Short name of the checked-out branch; ``None`` when HEAD is detached."""
+    try:
+        return repo.active_branch.name
+    except TypeError:  # detached HEAD
+        return None
+
+
+def serialized(op: Callable[..., str]) -> Callable[..., str]:
+    """*op* (``op(repo, **kwargs)``) run under the repository gate lock.
+
+    For repository-mutating tools that are not gated themselves (checkout,
+    index updates, abort, pull): they must not move HEAD, refs or the index
+    in the middle of a gated check-then-act. The lock is taken when rules apply
+    to the repository, or when that cannot be told (a policy or slug error:
+    serialize rather than refuse a recovery tool). Without rules, *op* runs
+    unlocked. A lock that cannot be taken refuses.
+    """
+
+    @functools.wraps(op)
+    def locked(repo: Repo, **kwargs: Any) -> str:
+        try:
+            serialize = bool(_rules_for(repo)[1])
+        except IdentityRefused:
+            serialize = True
+        if not serialize:
+            return op(repo, **kwargs)
+        try:
+            with repo_gate_lock(repo):
+                return op(repo, **kwargs)
+        except IdentityRefused as refusal:
+            return refusal.as_failure()
+
+    return locked
 
 
 def staged_paths(repo: Repo, amend: bool = False, strict: bool = False) -> list[str]:

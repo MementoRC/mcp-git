@@ -15,6 +15,7 @@ applied to the incoming range, the merge-tree result and the
 post-rebase/cherry-pick content check.
 """
 
+import time
 from collections.abc import Callable, Iterable, Mapping
 from types import MappingProxyType
 
@@ -29,6 +30,9 @@ __all__ = [
     "lookup_by_slug",
     "range_reviewed",
 ]
+
+LOOKUP_BUDGET = 20.0
+"""Seconds of GitHub lookups per gate check (the gate lock waits 30s)."""
 
 Owners = Mapping[str, frozenset[str]]
 """``{path: slugs}``: the rules' slugs that protect (or may exempt) each path."""
@@ -60,10 +64,18 @@ def lookup_by_slug(
 
     *lookup* is ``reviewed_lookup`` (passed in so callers keep their own
     patchable reference); it is called once per slug, never with a pooled list.
+    The whole resolution is bounded by ``LOOKUP_BUDGET`` seconds (the caller
+    holds the repository gate lock): once spent, the remaining slugs are not
+    looked up and count as failed, so their paths are not exempt (fail closed).
     """
     by_slug: dict[str, tuple[str, ...]] = {}
     complete = True
+    deadline = time.monotonic() + LOOKUP_BUDGET
     for slug in _slugs(owners):
+        if time.monotonic() >= deadline:
+            by_slug[slug] = ()
+            complete = False
+            continue
         tips, ok = lookup(repo, [slug])
         by_slug[slug] = tuple(tips)
         complete = complete and ok

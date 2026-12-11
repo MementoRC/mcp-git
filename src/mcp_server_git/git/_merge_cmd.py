@@ -9,7 +9,7 @@ from ..utils.tool_failure import ToolFailure, fail
 from ._ignored_guard import ignored_overwrite_failure
 from ._incoming_paths import merge_paths, resolve_commit, run_replaying
 from ._lock_retry import READ_ONLY_ENV
-from ._protected_paths import gated_call
+from ._protected_paths import current_branch_name, gated_call
 from .error_text import clean_git_error_text
 
 __all__ = ["git_merge"]
@@ -88,10 +88,14 @@ def _head_sha(repo: Repo) -> str:
     return repo.git.rev_parse("HEAD").strip()
 
 
-def _merge_unmoved(repo: Repo, head_before: str, argv: list[str]) -> str:
-    """Merge only if HEAD is still the commit the check previewed the merge on.
+def _merge_unmoved(
+    repo: Repo, head_before: str, argv: list[str], branch: str | None = None
+) -> str:
+    """Merge only if HEAD is still the commit (and branch) the check previewed.
 
-    Runs inside ``gated_call``'s repository lock (closes the check-then-act window).
+    Runs inside ``gated_call``'s repository lock (closes the check-then-act
+    window). A different branch at the same commit is refused too: the merge
+    would land on a branch whose paths were not the ones checked.
     """
     now = _head_sha(repo)
     if now != head_before:
@@ -101,6 +105,15 @@ def _merge_unmoved(repo: Repo, head_before: str, argv: list[str]) -> str:
             None,
             f"HEAD moved after the protected-path check (checked "
             f"{head_before[:12]}, now {now[:12]}); refusing the merge. Retry it.",
+        ).as_failure()
+    if branch is not None and (on := current_branch_name(repo)) != branch:
+        return IdentityRefused(
+            PROTECTED_PATH_REFUSED,
+            None,
+            None,
+            f"the checked-out branch changed after the protected-path check "
+            f"(checked '{branch}', now '{on or 'detached HEAD'}'); refusing the "
+            "merge. Retry it.",
         ).as_failure()
     return run_replaying(repo, "merge", *argv)
 
@@ -186,7 +199,7 @@ def git_merge(
         result = gated_call(
             repo,
             lambda: merge_paths(repo, sha, head_before),
-            lambda: _merge_unmoved(repo, head_before, argv),
+            lambda: _merge_unmoved(repo, head_before, argv, current_branch),
         )
         if isinstance(result, ToolFailure):
             return result
