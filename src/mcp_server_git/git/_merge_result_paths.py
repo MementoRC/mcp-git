@@ -4,19 +4,17 @@ The incoming commits' own diffs miss changes a three-way merge derives: HEAD
 renamed ``A`` to a protected ``P`` while the incoming side edits ``A`` makes
 the merge land the edit in ``P``. ``git merge-tree --write-tree`` computes the
 real result tree (conflicted paths are included in it), which is diffed against
-HEAD. Older gits lack the command: the union is then skipped and only the
-per-commit paths count.
+HEAD. Older gits lack the command: the gate refuses them up front
+(``require_gate_git``); these helpers still return nothing on one.
 """
 
-import logging
 import re
 
 from ..identity.refusal import PROTECTED_PATH_REFUSED, IdentityRefused
 from ..utils.git_import import GitCommandError, Repo
+from ._gate_git_version import git_version
 from ._lock_retry import READ_ONLY_ENV
 from .error_text import clean_git_error_text
-
-logger = logging.getLogger(__name__)
 
 __all__ = [
     "changed_paths",
@@ -30,7 +28,6 @@ __all__ = [
 DIR_RENAMES = ["-c", "merge.directoryRenames=conflict"]
 _MERGE_TREE = (2, 38)  # ``merge-tree --write-tree``
 _MERGE_BASE = (2, 40)  # ``merge-tree --merge-base=<commit>``
-_VERSION = re.compile(r"(\d+)\.(\d+)")
 _TREE = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 
 
@@ -42,16 +39,6 @@ def _refuse(detail: str) -> IdentityRefused:
         f"merge result paths could not be determined ({detail}); refusing "
         "(fail closed)",
     )
-
-
-def _git_version(repo: Repo) -> tuple[int, int]:
-    try:
-        out = str(repo.git.execute(["git", "--version"], env=READ_ONLY_ENV))
-    except GitCommandError as exc:  # unknown version: treated as too old
-        logger.debug("git --version: %s", clean_git_error_text(exc.stderr, "stderr"))
-        return (0, 0)
-    found = _VERSION.search(out)
-    return (int(found.group(1)), int(found.group(2))) if found else (0, 0)
 
 
 def _result_tree(repo: Repo, *args: str) -> str:
@@ -102,7 +89,7 @@ def _changed(repo: Repo, head: str, tree: str) -> list[str]:
 
 def merge_result_tree(repo: Repo, head: str, source: str) -> str | None:
     """The tree merging *source* into *head* yields (None on a git before 2.38)."""
-    if _git_version(repo) < _MERGE_TREE:
+    if git_version(repo) < _MERGE_TREE:
         return None
     return _result_tree(repo, head, source)
 
@@ -124,7 +111,7 @@ def pick_result_paths(repo: Repo, head: str, shas: list[str]) -> list[str]:
     Needs git 2.40 (``--merge-base``); merge and root commits are skipped (the
     per-commit diff covers them). Each pick is evaluated against *head* alone.
     """
-    if _git_version(repo) < _MERGE_BASE:
+    if git_version(repo) < _MERGE_BASE:
         return []
     paths: set[str] = set()
     for sha in shas:

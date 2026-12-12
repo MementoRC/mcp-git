@@ -7,12 +7,21 @@ fails closed: a git error becomes ``IdentityRefused(PROTECTED_PATH_REFUSED)``.
 Refs are resolved once (``resolve_commit`` / ``expand_pick_spec``) and the same
 SHAs feed both the path check and the git command, so a ref that moves between
 the check and the operation cannot smuggle in other commits.
+
+Reviewed exemptions are per rule (``_rule_exemption``). They are by ancestry
+of the ORIGINAL commits: a reviewed commit replayed under a new SHA (rebased,
+cherry-picked, re-signed) is not reachable from a reviewed tip and therefore
+counts as unreviewed. That over-refusal is deliberate (owner decision, #378):
+matching by patch-id or content would let an agent forge "the same" commit.
 """
 
+from collections.abc import Mapping
 from pathlib import Path
+from types import MappingProxyType
 
 from ..identity.refusal import PROTECTED_PATH_REFUSED, IdentityRefused
 from ..utils.git_import import GitCommandError, Repo
+from ._gate_git_version import MIN_PICK_GIT, require_gate_git
 from ._lock_retry import READ_ONLY_ENV
 from ._merge_result_paths import (
     DIR_RENAMES,
@@ -20,9 +29,24 @@ from ._merge_result_paths import (
     merge_result_tree,
     pick_result_paths,
 )
-from ._protected_paths import rule_slugs, touches_protected
-from ._reviewed_content import unreviewed_content_paths
+from ._protected_paths import path_rule_slugs
+from ._range_paths import (
+    DIFF_NAMES,
+    commit_paths,
+    full_commit_shas,
+    range_paths,
+    refuse_incoming,
+    run_git,
+    split_z,
+    union_paths,
+)
 from ._reviewed_refs import LOOKUP_FAILED_HINT, reviewed_lookup
+from ._rule_exemption import (
+    ReviewedPaths,
+    content_reviewed,
+    lookup_by_slug,
+    range_reviewed,
+)
 from .error_text import clean_git_error_text
 
 __all__ = [
@@ -38,7 +62,6 @@ __all__ = [
     "sequencer_todo_paths",
 ]
 
-_DIFF = ["--no-renames", "--name-only", "-z"]
 _PICK_COMMANDS = {
     "pick",
     "p",
@@ -63,29 +86,9 @@ _NO_COMMIT_COMMANDS = {
 }
 
 
-def _refuse(detail: str) -> IdentityRefused:
-    return IdentityRefused(
-        PROTECTED_PATH_REFUSED,
-        None,
-        None,
-        f"incoming paths could not be determined ({detail}); refusing (fail closed)",
-    )
-
-
-def _run(repo: Repo, *args: str) -> str:
-    """Run a read-only git command, mapping failure to a refusal."""
-    try:
-        return str(repo.git.execute(["git", *args], env=READ_ONLY_ENV))
-    except GitCommandError as exc:
-        raise _refuse(clean_git_error_text(exc.stderr, "stderr")) from exc
-
-
-def _split(out: str) -> list[str]:
-    return [p for p in out.split("\0") if p]
-
-
-def _diff(repo: Repo, *revs: str) -> list[str]:
-    return _split(_run(repo, "diff", *_DIFF, "--end-of-options", *revs))
+_refuse = refuse_incoming
+_run = run_git
+_split = split_z
 
 
 def _reject_option(ref: str) -> None:
@@ -141,144 +144,104 @@ def run_replaying(repo: Repo, *args: str, env: dict[str, str] | None = None) -> 
     return str(repo.git.execute(["git", *DIR_RENAMES, *args], env=env))
 
 
-def _parents(repo: Repo, sha: str) -> list[str]:
-    return _run(
-        repo, "rev-list", "--parents", "-n", "1", "--end-of-options", sha
-    ).split()[1:]
-
-
-def commit_paths(repo: Repo, sha: str, mainline: int | None = None) -> list[str]:
-    """Paths one commit changes (merge commits: against ``mainline`` or every parent)."""
-    parents = _parents(repo, sha)
-    if len(parents) < 2:
-        return _split(
-            _run(
-                repo,
-                "diff-tree",
-                "-r",
-                "--root",
-                "--no-commit-id",
-                *_DIFF,
-                "--end-of-options",
-                sha,
-            )
-        )
-    if mainline is not None and 1 <= mainline <= len(parents):
-        return _diff(repo, f"{sha}^{mainline}", sha)
-    return sorted({p for parent in parents for p in _diff(repo, parent, sha)})
-
-
-def _union(repo: Repo, shas: list[str], mainline: int | None = None) -> list[str]:
-    return sorted({p for sha in shas for p in commit_paths(repo, sha, mainline)})
-
-
 def cherry_pick_paths(repo: Repo, shas: list[str], mainline: int | None) -> list[str]:
     """Union of the changes of every commit in ``shas`` (from ``expand_pick_spec``).
 
-    Plus what the picks do to HEAD's side (renames) when git can say.
+    Plus what the picks do to HEAD's side (renames). Refuses on a git too old
+    for that preview (``require_gate_git``, git 2.40).
     """
+    require_gate_git(repo, MIN_PICK_GIT, "cherry-pick")
     try:
         head = resolve_commit(repo, "HEAD")
     except ValueError:  # unborn HEAD: nothing on HEAD's side to rename
-        return _union(repo, shas, mainline)
-    return sorted({*_union(repo, shas, mainline), *pick_result_paths(repo, head, shas)})
-
-
-def _range_commit_paths(repo: Repo, sha: str) -> list[str]:
-    """Paths one commit of an incoming range adds.
-
-    A merge commit counts only what differs from ALL its parents (conflict
-    resolutions, evil-merge content): its parents' own changes are covered by
-    the parent commits when unreviewed, or exempt when reviewed.
-    """
-    if len(_parents(repo, sha)) < 2:
-        return commit_paths(repo, sha)
-    return _split(
-        _run(
-            repo,
-            "diff-tree",
-            "-c",
-            "-r",
-            "--no-commit-id",
-            *_DIFF,
-            "--end-of-options",
-            sha,
-        )
+        return union_paths(repo, shas, mainline)
+    return sorted(
+        {*union_paths(repo, shas, mainline), *pick_result_paths(repo, head, shas)}
     )
 
 
-class IncomingPaths(list[str]):
-    """Paths, plus an optional ``hint`` the refusal text appends.
+class IncomingPaths(ReviewedPaths):
+    """Paths, plus ``hint`` and per-rule ``reviewed_by`` (``ReviewedPaths``).
 
-    ``exempt`` holds the paths only reviewed commits touch; ``tips`` the
-    reviewed tips (locally present) they were reviewed through.
+    ``exempt`` holds the protected paths reviewed through EVERY slug whose
+    rules protect them; ``slug_tips`` each slug's reviewed tips (locally
+    present), so later content checks stay per rule. ``tips`` is every slug's
+    tips together (informational).
     """
 
-    hint: str = ""
     exempt: frozenset[str] = frozenset()
     tips: tuple[str, ...] = ()
-
-
-def _range_paths(repo: Repo, new_sha: str, *not_shas: str) -> list[str]:
-    # --no-replace-objects: a locally forged refs/replace/<tip> must not rewrite
-    # the ancestry the reviewed-tip exemption is computed from.
-    revs = _run(
-        repo, "--no-replace-objects", "rev-list", new_sha, "--not", *not_shas
-    ).split()
-    return sorted({p for sha in revs for p in _range_commit_paths(repo, sha)})
+    slug_tips: Mapping[str, tuple[str, ...]] = MappingProxyType({})
 
 
 def incoming_commit_paths(repo: Repo, new_sha: str, tip_sha: str) -> list[str]:
     """Paths of the commits ``new_sha`` brings that ``tip_sha`` does not have.
 
     Strict first: ``rev-list new_sha --not tip_sha``. Only when those touch a
-    protected path is GitHub asked (``reviewed_tips``) and the commits
-    reachable from its ``development``/``main`` exempted: they went through a
-    PR. A failed lookup exempts nothing and adds a hint. All arguments are
-    resolved SHAs.
+    protected path is GitHub asked (``reviewed_lookup``, once per slug); a
+    path is reviewed through a slug when only commits reachable from that
+    slug's ``development``/``main`` touch it (they went through a PR). Each
+    rule then honours only its own slug. A failed lookup reviews nothing and
+    adds a hint. All arguments are resolved SHAs.
     """
-    strict = _range_paths(repo, new_sha, tip_sha)
-    if not strict or not touches_protected(repo, strict):
+    strict = range_paths(repo, new_sha, tip_sha)
+    owners = path_rule_slugs(repo, strict) if strict else {}
+    if not owners:
         return strict
-    tips, complete = reviewed_lookup(repo, rule_slugs(repo))
+    by_slug, complete = lookup_by_slug(repo, owners, reviewed_lookup)
+    result = IncomingPaths(strict)
     if not complete:  # a partial lookup exempts nothing: strict set + hint
-        result = IncomingPaths(strict)
         result.hint = LOOKUP_FAILED_HINT
         return result
-    result = IncomingPaths(
-        _range_paths(repo, new_sha, tip_sha, *tips) if tips else strict
+    reviewed = range_reviewed(
+        owners, by_slug, lambda tips: range_paths(repo, new_sha, tip_sha, *tips)
     )
-    result.exempt = frozenset(strict) - frozenset(result)
-    result.tips = tuple(tips)
+    result.reviewed_by = MappingProxyType(reviewed)
+    result.exempt = frozenset(p for p, s in owners.items() if reviewed.get(p) == s)
+    result.tips = tuple(dict.fromkeys(t for tips in by_slug.values() for t in tips))
+    result.slug_tips = MappingProxyType(by_slug)
     return result
+
+
+def _derived_reviewed(
+    repo: Repo, incoming: list[str], tree: str, derived: list[str]
+) -> dict[str, frozenset[str]]:
+    """Slugs each merge-result path stays reviewed through.
+
+    Only slugs the incoming commits are reviewed through qualify, and only
+    when the result's entry equals one of that slug's reviewed tips.
+    """
+    given = getattr(incoming, "reviewed_by", {})
+    candidates = {p: given[p] for p in derived if given.get(p)}
+    if not candidates:
+        return {}
+    by_slug = getattr(incoming, "slug_tips", {})
+    return content_reviewed(repo, tree, candidates, by_slug)
 
 
 def merge_paths(repo: Repo, new_sha: str, head_sha: str) -> list[str]:
     """``git_merge`` paths: the incoming commits' plus the merge result's.
 
-    Paths only reviewed commits touch stay exempt in the merge result too.
+    A path stays reviewed through a slug only if every source agrees: the
+    incoming commits (``range_reviewed``), the merge result's content
+    (``content_reviewed``), and it is not already staged.
     """
+    require_gate_git(repo)
     incoming = incoming_commit_paths(repo, new_sha, head_sha)
-    exempt = getattr(incoming, "exempt", frozenset())
     tree = merge_result_tree(repo, head_sha, new_sha)
     derived = changed_paths(repo, head_sha, tree) if tree else []
-    held = [p for p in derived if p in exempt]
-    stale = (
-        unreviewed_content_paths(repo, tree, getattr(incoming, "tips", ()), held)
-        if tree and held
-        else set()
-    )
+    from_result = _derived_reviewed(repo, incoming, tree or "", derived)
     # Already-staged changes ride into the merge commit unchecked otherwise.
-    staged = _split(_run(repo, "diff", "--cached", *_DIFF))
-    result = IncomingPaths(
-        sorted(
-            {
-                *incoming,
-                *staged,
-                *(p for p in derived if p not in exempt or p in stale),
-            }
-        )
-    )
+    staged = set(_split(_run(repo, "diff", "--cached", *DIFF_NAMES)))
+    in_result = set(derived)
+    given = getattr(incoming, "reviewed_by", {})
+    reviewed: dict[str, frozenset[str]] = {}
+    for path, slugs in given.items():
+        kept = from_result.get(path, frozenset()) if path in in_result else slugs
+        if kept and path not in staged:
+            reviewed[path] = kept
+    result = IncomingPaths(sorted({*incoming, *staged, *derived}))
+    result.reviewed_by = MappingProxyType(reviewed)
     result.hint = getattr(incoming, "hint", "")
     return result
 
@@ -299,13 +262,22 @@ def rebase_paths(
     *upstream*, *tip* and *new_base* are resolved SHAs; *upstream* is the
     ``<upstream>`` positional (``target_branch``, or ``fork_point`` when
     rebasing ``--onto``). A root rebase has a base side only with *new_base*.
+    Refuses on a git too old for the gate (``require_gate_git``).
     """
+    require_gate_git(repo, operation="rebase")
     rev = tip if root or not upstream else f"{upstream}..{tip}"
-    replayed = _union(repo, _run(repo, "rev-list", "--end-of-options", rev).split())
+    replayed = union_paths(
+        repo, _run(repo, "rev-list", "--end-of-options", rev).split()
+    )
     if not new_base:
         return replayed
     incoming = incoming_commit_paths(repo, new_base, tip)
     result = IncomingPaths(sorted({*replayed, *incoming}))
+    replayed_set = set(replayed)  # replayed commits are never reviewed
+    given = getattr(incoming, "reviewed_by", {})
+    result.reviewed_by = MappingProxyType(
+        {p: s for p, s in given.items() if p not in replayed_set}
+    )
     result.hint = getattr(incoming, "hint", "")
     return result
 
@@ -396,4 +368,4 @@ def sequencer_todo_paths(repo: Repo, operation: str) -> list[str]:
     lines = _read_todo(repo, operation).splitlines()
     labels = _done_labels(repo, operation)
     shas = [s for line in lines if (s := _todo_sha(line, labels))]
-    return _union(repo, shas)
+    return union_paths(repo, full_commit_shas(repo, shas))

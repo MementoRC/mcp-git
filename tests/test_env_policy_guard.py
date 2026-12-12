@@ -20,6 +20,7 @@ GIT_NETWORK_METHODS = {"fetch", "pull", "push", "clone", "submodule", "ls_remote
 # through the git.cmd.safer_popen hook (git/_git_env.py), which replaces env.
 GITPYTHON_ALLOWLIST: dict[tuple[str, str], str] = {
     ("git/_remote_ops.py", "Repo.clone_from"): "no repo yet; env= only adds grant",
+    ("git/_gate_git_version.py", "Git()"): "git --version at startup, no repo yet",
     ("git/_remote_url.py", "Git()"): "ls-remote --get-url expands a URL, no repo yet",
 }
 # Network-capable GitPython calls: each must authenticate through the

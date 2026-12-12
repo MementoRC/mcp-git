@@ -5,6 +5,7 @@ from typing import Any
 
 from ..git import operations as git_ops
 from ..git._lock_retry import run_index_op
+from ..git._protected_paths import serialized
 from ..git._tag_ops import git_tag_create, git_tag_delete, git_tag_list
 from ..git.merge_ops import git_merge_file
 from ..git.models import (
@@ -185,7 +186,9 @@ def _register_git_tools(interface: Any, git_service: Any):
         ),
         ToolDefinition(
             name="git_reset",
-            implementation=wrap_repo_op(git_ops.git_reset, mutates_index=True),
+            implementation=wrap_repo_op(
+                serialized(git_ops.git_reset), mutates_index=True
+            ),
             description="Reset repository with advanced options (--soft, --mixed, --hard)",
             schema=GitReset.model_json_schema(),
             domain="git",
@@ -193,7 +196,9 @@ def _register_git_tools(interface: Any, git_service: Any):
         ),
         ToolDefinition(
             name="git_update_index",
-            implementation=wrap_repo_op(git_ops.git_update_index, mutates_index=True),
+            implementation=wrap_repo_op(
+                serialized(git_ops.git_update_index), mutates_index=True
+            ),
             description="Updates the git index directly: --chmod=+x/-x, --add (register untracked/ignored files), --remove; at least one required",
             schema=GitUpdateIndex.model_json_schema(),
             domain="git",
@@ -230,7 +235,7 @@ def _register_git_tools(interface: Any, git_service: Any):
         ),
         ToolDefinition(
             name="git_create_branch",
-            implementation=wrap_repo_op(git_ops.git_create_branch),
+            implementation=wrap_repo_op(serialized(git_ops.git_create_branch)),
             description="Creates a new branch from an optional base branch",
             schema=GitCreateBranch.model_json_schema(),
             domain="git",
@@ -238,7 +243,9 @@ def _register_git_tools(interface: Any, git_service: Any):
         ),
         ToolDefinition(
             name="git_checkout",
-            implementation=wrap_repo_op(git_ops.git_checkout, mutates_index=True),
+            implementation=wrap_repo_op(
+                serialized(git_ops.git_checkout), mutates_index=True
+            ),
             description="Switches branches; refuses to clobber ignored files unless allow_overwrite_ignored; orphan=True makes an unborn branch",
             schema=GitCheckout.model_json_schema(),
             domain="git",
@@ -279,7 +286,7 @@ def _register_git_tools(interface: Any, git_service: Any):
         ),
         ToolDefinition(
             name="git_pull",
-            implementation=wrap_repo_op(git_ops.git_pull),
+            implementation=wrap_repo_op(serialized(git_ops.git_pull)),
             description="Pull changes from remote repository; ff_only refuses non-fast-forward pulls (--ff-only)",
             schema=GitPull.model_json_schema(),
             domain="git",
@@ -327,7 +334,7 @@ def _register_git_tools(interface: Any, git_service: Any):
         ),
         ToolDefinition(
             name="git_abort",
-            implementation=wrap_repo_op(git_ops.git_abort),
+            implementation=wrap_repo_op(serialized(git_ops.git_abort)),
             description="Abort an in-progress git operation (rebase, merge, cherry-pick)",
             schema=GitAbort.model_json_schema(),
             domain="git",

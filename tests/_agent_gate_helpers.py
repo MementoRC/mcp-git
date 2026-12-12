@@ -1,11 +1,29 @@
 """Real-repo fixtures for the agent-gate tests (no boundary mocks)."""
 
+import re
+import subprocess
 from pathlib import Path
 
+import pytest
 from git import Repo
 
 from mcp_server_git.git import _reviewed_refs as reviewed_refs
+from mcp_server_git.git._gate_git_version import MIN_PICK_GIT
 from mcp_server_git.identity.agent_gate import policy_path
+
+
+def _installed_git() -> tuple[int, int]:
+    out = subprocess.run(
+        ["git", "--version"], capture_output=True, text=True, check=False
+    ).stdout
+    found = re.search(r"(\d+)\.(\d+)", out)
+    return (int(found.group(1)), int(found.group(2))) if found else (0, 0)
+
+
+needs_pick_git = pytest.mark.skipif(
+    _installed_git() < MIN_PICK_GIT,
+    reason="the cherry-pick gate refuses on git older than 2.40 when rules apply",
+)
 
 SLUG_URL = "https://github.com/acme/widget.git"
 PROTECTED = """version = 1

@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from git import Repo
+from git import GitCommandError, Repo
 
 from mcp_server_git.git._incoming_paths import sequencer_todo_paths
 from mcp_server_git.git._merge_cmd import git_merge
@@ -18,6 +18,7 @@ from tests._agent_gate_helpers import (
     commit_all,
     install_github,
     make_repo,
+    needs_pick_git,
     protect,
     publish,
     write_policy,
@@ -167,6 +168,7 @@ def test_git_cherry_pick_refuses_range_when_any_commit_touches_protected_path(re
     assert not _file(repo, "other.txt").exists()
 
 
+@needs_pick_git
 def test_git_cherry_pick_succeeds_when_commit_touches_only_unprotected_paths(repo):
     (sha,) = _branch(repo, "side", "other.txt")
 
@@ -238,13 +240,10 @@ def _conflicting_pick(repo: Repo) -> str:
     """Stop a cherry-pick of an unprotected commit on a conflict; returns the pick's sha."""
     (sha,) = _branch(repo, "side", "plain.txt")
     _commit(repo, "plain.txt", "mine\n")
-    _assert_conflict(git_cherry_pick(repo, sha))
+    # Raw git: the setup must not depend on the cherry-pick gate's git minimum.
+    with pytest.raises(GitCommandError):
+        repo.git.cherry_pick(sha)
     return sha
-
-
-def _assert_conflict(result) -> None:
-    assert isinstance(result, ToolFailure)
-    assert not result.startswith(PROTECTED_PATH_REFUSED)
 
 
 def test_git_continue_refuses_cherry_pick_when_staged_index_touches_protected_path(

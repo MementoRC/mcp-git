@@ -18,9 +18,9 @@ from ..identity.refusal import PROTECTED_PATH_REFUSED, IdentityRefused
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import ToolFailure
 from ._lock_retry import READ_ONLY_ENV
-from ._protected_paths import deny_text, protected_hits, rule_slugs
-from ._reviewed_content import unreviewed_content_paths
+from ._protected_paths import deny_text, path_rule_slugs, protected_hits, rule_slugs
 from ._reviewed_refs import LOOKUP_FAILED_HINT, reviewed_lookup
+from ._rule_exemption import ReviewedPaths, content_reviewed, lookup_by_slug
 from .error_text import clean_git_error_text
 
 __all__ = ["continue_guarded", "pick_guarded", "replay_guarded"]
@@ -65,21 +65,34 @@ def _changed_to_head(repo: Repo, old_tip: str) -> list[str]:
     return [p for p in out.split("\0") if p]
 
 
-def _unreviewed(repo: Repo, paths: list[str]) -> tuple[set[str], str]:
-    """Of *paths*, those whose entry in HEAD matches no reviewed tip's entry."""
-    if not paths:
-        return set(), ""
-    tips, complete = reviewed_lookup(repo, rule_slugs(repo))
+def _reviewed(repo: Repo, paths: list[str]) -> ReviewedPaths:
+    """*paths* with, per path, the slugs a reviewed tip has HEAD's entry in.
+
+    Per rule: a path is reviewed through a slug of a rule protecting it only
+    when that slug's tips explain its content; each rule honours its own slug.
+    """
+    result = ReviewedPaths(paths)
+    owners = path_rule_slugs(repo, paths)
+    if not owners:
+        return result
+    by_slug, complete = lookup_by_slug(repo, owners, reviewed_lookup)
     if not complete:  # a partial lookup exempts nothing
-        return set(paths), LOOKUP_FAILED_HINT
-    return unreviewed_content_paths(repo, "HEAD", tips, paths), ""
+        result.hint = LOOKUP_FAILED_HINT
+        return result
+    result.reviewed_by = content_reviewed(repo, "HEAD", owners, by_slug)
+    return result
 
 
 def _verify(repo: Repo, old_tip: str) -> tuple[list[str], list[str], str]:
     """``(denied, flagged, hint)`` of the changed paths no reviewed tip explains."""
-    denied, flagged = protected_hits(repo, lambda: _changed_to_head(repo, old_tip))
-    live, hint = _unreviewed(repo, [*denied, *flagged])
-    return [p for p in denied if p in live], [p for p in flagged if p in live], hint
+    seen: list[ReviewedPaths] = []
+
+    def paths() -> ReviewedPaths:
+        seen.append(_reviewed(repo, _changed_to_head(repo, old_tip)))
+        return seen[-1]
+
+    denied, flagged = protected_hits(repo, paths)
+    return denied, flagged, seen[-1].hint if seen and denied else ""
 
 
 def _rollback(repo: Repo, old_tip: str, expected_ref: str | None, label: str) -> str:

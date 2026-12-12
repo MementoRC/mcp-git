@@ -7,8 +7,11 @@ does an unresolvable repo slug once any ``[[protected]]`` rule exists. With no
 rules the check returns before it touches the repository.
 """
 
+import functools
 import logging
 from collections.abc import Callable, Iterable
+from contextlib import ExitStack
+from typing import Any
 
 from ..identity.agent_gate import (
     AgentGatePolicyError,
@@ -20,6 +23,7 @@ from ..identity.agent_gate import (
 from ..identity.refusal import PROTECTED_PATH_REFUSED, IdentityRefused
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import ToolFailure
+from ._gate_lock import repo_gate_lock
 from ._gate_slug import repo_slugs
 from ._lock_retry import READ_ONLY_ENV
 from .error_text import clean_git_error_text
@@ -29,10 +33,13 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "check_paths",
     "check_pull",
+    "current_branch_name",
     "deny_text",
     "gated_call",
+    "path_rule_slugs",
     "protected_hits",
     "rule_slugs",
+    "serialized",
     "staged_paths",
     "touches_protected",
 ]
@@ -67,9 +74,35 @@ def _rules_for(repo: Repo) -> tuple[str | None, list[ProtectedRule]]:
     return slug, [r for r in protected if r.repo in lowered]
 
 
-def _hits(rules: list[ProtectedRule], mode: str, paths: list[str]) -> list[str]:
+Reviewed = dict[str, frozenset[str]]
+
+
+def _reviewed_map(raw: Iterable[str]) -> Reviewed:
+    """``{normalized path: slugs it is reviewed through}`` from a path list.
+
+    A path list may carry ``reviewed_by`` (``_rule_exemption.ReviewedPaths``);
+    a plain list reviews nothing.
+    """
+    given = getattr(raw, "reviewed_by", {})
+    return {n: s for p, s in given.items() if (n := normalize_repo_path(p))}
+
+
+def _hits(
+    rules: list[ProtectedRule], mode: str, paths: list[str], reviewed: Reviewed
+) -> list[str]:
+    """Paths a *mode* rule matches, each rule judged on its own.
+
+    A rule does not hit a path reviewed through that rule's own slug.
+    """
     selected = [r for r in rules if r.mode == mode]
-    return [p for p in paths if any(matches_any(r.patterns, p) for r in selected)]
+    return [
+        p
+        for p in paths
+        if any(
+            r.repo not in reviewed.get(p, ()) and matches_any(r.patterns, p)
+            for r in selected
+        )
+    ]
 
 
 def deny_text(hits: list[str]) -> str:
@@ -94,11 +127,12 @@ def check_paths(repo: Repo, paths_fn: Callable[[], Iterable[str]]) -> list[str]:
         return []
     raw = paths_fn()
     paths = sorted({p for p in map(normalize_repo_path, raw) if p})
-    if denied := _hits(rules, "deny", paths):
+    reviewed = _reviewed_map(raw)
+    if denied := _hits(rules, "deny", paths, reviewed):
         # A path list may carry a ``hint`` attribute (e.g. reviewed lookup failed).
         extra = getattr(raw, "hint", "")
         raise _refusal(slug, f"{deny_text(denied)} {extra}".strip())
-    if flagged := _hits(rules, "flag", paths):
+    if flagged := _hits(rules, "flag", paths, reviewed):
         shown = ", ".join(flagged[:_SHOWN])
         logger.warning("Flagged protected path(s) in %s: %s", slug, shown)
         return [f"⚠️  Flagged: {len(flagged)} protected path(s) touched ({shown})"]
@@ -110,18 +144,39 @@ def protected_hits(
 ) -> tuple[list[str], list[str]]:
     """``(deny-matched, flag-matched)`` paths of *paths_fn*; never raises on a match.
 
-    *paths_fn* runs only when a rule applies to this repository.
+    *paths_fn* runs only when a rule applies to this repository. Its result's
+    ``reviewed_by`` (if any) is honoured per rule, as in ``check_paths``.
     """
     rules = _rules_for(repo)[1]
     if not rules:
         return [], []
-    paths = sorted({p for p in map(normalize_repo_path, paths_fn()) if p})
-    return _hits(rules, "deny", paths), _hits(rules, "flag", paths)
+    raw = paths_fn()
+    paths = sorted({p for p in map(normalize_repo_path, raw) if p})
+    reviewed = _reviewed_map(raw)
+    return _hits(rules, "deny", paths, reviewed), _hits(rules, "flag", paths, reviewed)
 
 
 def rule_slugs(repo: Repo) -> list[str]:
     """Policy slugs of the ``[[protected]]`` rules that apply to *repo*."""
     return sorted({r.repo for r in _rules_for(repo)[1]})
+
+
+def path_rule_slugs(repo: Repo, paths: Iterable[str]) -> dict[str, frozenset[str]]:
+    """``{path: slugs of the rules matching it}`` for the protected ones of *paths*.
+
+    Keys are the paths as given; a reviewed exemption is computed per rule, only
+    through the reviewed tips of the slugs of the rules that protect a path.
+    """
+    rules = _rules_for(repo)[1]
+    owners: dict[str, frozenset[str]] = {}
+    for path in paths:
+        norm = normalize_repo_path(path)
+        slugs = frozenset(
+            r.repo for r in rules if norm and matches_any(r.patterns, norm)
+        )
+        if slugs:
+            owners[path] = slugs
+    return owners
 
 
 def touches_protected(repo: Repo, paths: Iterable[str]) -> bool:
@@ -151,10 +206,9 @@ def check_pull(repo: Repo) -> list[str]:
     return []
 
 
-def gated_call(
+def _checked_run(
     repo: Repo, paths_fn: Callable[[], Iterable[str]], run: Callable[[], str]
 ) -> str:
-    """Run *run* after the protected-path check; append any flag warnings."""
     try:
         warnings = check_paths(repo, paths_fn)
     except IdentityRefused as refusal:
@@ -163,6 +217,66 @@ def gated_call(
     if warnings and not isinstance(result, ToolFailure):
         return "\n".join([result, *warnings])
     return result
+
+
+def gated_call(
+    repo: Repo, paths_fn: Callable[[], Iterable[str]], run: Callable[[], str]
+) -> str:
+    """Run *run* after the protected-path check; append any flag warnings.
+
+    When rules apply to *repo*, check, *run* and any post-check inside it hold
+    the repository gate lock (``repo_gate_lock``, reentrant), so another
+    mcp-git call cannot move refs between the check and the act. A lock that
+    cannot be taken in time refuses (``GATE_LOCK_TIMEOUT``).
+    """
+    try:
+        rules = _rules_for(repo)[1]
+    except IdentityRefused as refusal:
+        return refusal.as_failure()
+    if not rules:
+        return _checked_run(repo, paths_fn, run)
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(repo_gate_lock(repo))
+        except IdentityRefused as refusal:
+            return refusal.as_failure()
+        return _checked_run(repo, paths_fn, run)
+
+
+def current_branch_name(repo: Repo) -> str | None:
+    """Short name of the checked-out branch; ``None`` when HEAD is detached."""
+    try:
+        return repo.active_branch.name
+    except TypeError:  # detached HEAD
+        return None
+
+
+def serialized(op: Callable[..., str]) -> Callable[..., str]:
+    """*op* (``op(repo, **kwargs)``) run under the repository gate lock.
+
+    For repository-mutating tools that are not gated themselves (checkout,
+    index updates, abort, pull): they must not move HEAD, refs or the index
+    in the middle of a gated check-then-act. The lock is taken when rules apply
+    to the repository, or when that cannot be told (a policy or slug error:
+    serialize rather than refuse a recovery tool). Without rules, *op* runs
+    unlocked. A lock that cannot be taken refuses.
+    """
+
+    @functools.wraps(op)
+    def locked(repo: Repo, **kwargs: Any) -> str:
+        try:
+            serialize = bool(_rules_for(repo)[1])
+        except IdentityRefused:
+            serialize = True
+        if not serialize:
+            return op(repo, **kwargs)
+        try:
+            with repo_gate_lock(repo):
+                return op(repo, **kwargs)
+        except IdentityRefused as refusal:
+            return refusal.as_failure()
+
+    return locked
 
 
 def staged_paths(repo: Repo, amend: bool = False, strict: bool = False) -> list[str]:
