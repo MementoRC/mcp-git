@@ -53,6 +53,24 @@ def signing_not_enforced(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_filter_ops, "signing_enforced", lambda: False)
 
 
+@pytest.fixture
+def passthrough_head_move(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run HEAD-moving tools' argv assertions on a mocked ``Repo``.
+
+    Replaces the protected-path check (``gated_head_move``) with a pass-through
+    that hands the ref itself to the operation; the real gate is exercised on
+    real repositories in ``tests/test_agent_gate_head_moves.py``.
+    """
+    from mcp_server_git.git import operations_extended
+
+    monkeypatch.setattr(
+        operations_extended,
+        "gated_head_move",
+        lambda repo, ref, run, with_tree=False: run(ref),
+    )
+    monkeypatch.setattr(operations_extended, "remote_tracking_ref", lambda r, n: None)
+
+
 _FAKE_GPG = """#!/bin/sh
 cat >/dev/null
 echo "[GNUPG:] SIG_CREATED D 1 8 00 0 FAKEKEY 0 0" >&2

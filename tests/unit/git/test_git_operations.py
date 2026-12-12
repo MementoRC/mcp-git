@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
+from mcp_server_git.git._lock_retry import READ_ONLY_ENV
 from mcp_server_git.git.operations import git_add
 from mcp_server_git.utils.git_import import GitCommandError, Repo
 
@@ -78,9 +79,7 @@ class TestGitAdd:
         assert "✅ Added 1 file(s) to staging area: deleted_file.py" in result
         mock_repo.git.add.assert_called_once_with(*files)
         # Should call git status to check for deleted files
-        mock_repo.git.status.assert_called_once_with(
-            "--porcelain", env={"GIT_OPTIONAL_LOCKS": "0"}
-        )
+        mock_repo.git.status.assert_called_once_with("--porcelain", env=READ_ONLY_ENV)
 
     @patch("mcp_server_git.git._staging_ops.Path")
     def test_git_add_rejects_truly_missing_files(self, mock_path_class):
