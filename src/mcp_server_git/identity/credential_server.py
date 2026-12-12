@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from . import broker
+from .app_tokens import evict_token
 from .credential import Credential
 from .credential_nonces import NonceRegistry, match_target
 from .credential_wire import ENV_NONCE, ENV_SOCKET, MAX_LINE_BYTES
@@ -89,9 +90,27 @@ class CredentialServer:
     ) -> dict[str, object]:
         """Reply for one helper request (no I/O: unit-testable directly).
 
-        On a grant, the INFO line is appended to *served* (never logged here):
+        An ``erase`` action (git got a 401 for what it was served) evicts the
+        App tokens served to that nonce. Otherwise this is a credential ``get``:
+        on a grant, the INFO line is appended to *served* (never logged here):
         the caller logs it once the reply has actually been delivered.
         """
+        if isinstance(request, dict) and request.get("action") == "erase":
+            return self._erase(_text(request, "nonce"))
+        return await self._get(request, served)
+
+    def _erase(self, nonce: str) -> dict[str, object]:
+        """Evict what *nonce* was served; unknown or expired nonces are a no-op."""
+        if self.registry.lookup(nonce) is None:
+            return {"ok": True}
+        evicted = sum(evict_token(fp) for fp in self.registry.take_served(nonce))
+        if evicted:
+            logger.info("credential rejected by git: evicted %d App token(s)", evicted)
+        return {"ok": True}
+
+    async def _get(
+        self, request: object, served: list[str] | None
+    ) -> dict[str, object]:
         if not isinstance(request, dict):
             return _deny("malformed request")
         grant = self.registry.lookup(_text(request, "nonce"))
@@ -115,6 +134,7 @@ class CredentialServer:
             return _deny("grant revoked while the broker was resolving")
         if credential.identity != grant.identity:
             return _deny("identity changed since the call started")
+        self.registry.note_served(_text(request, "nonce"), credential.fingerprint)
         if served is not None:
             served.append(
                 f"credential grant served identity={credential.identity} "

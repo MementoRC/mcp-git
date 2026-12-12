@@ -1,7 +1,8 @@
 """Git credential helper: asks the server's Unix socket for a token (#362, PR 1b).
 
 Run by git as ``!<python> -P -m mcp_server_git.identity.git_credential_helper
-get``. Only ``get`` does anything (``store``/``erase`` are no-ops). The socket
+get``. ``get`` fetches a token; ``erase`` (git got a 401) asks the server to
+evict the App tokens it served to this nonce; ``store`` is a no-op. The socket
 path and nonce come from the git child env. The token is printed to git on
 stdout and never logged; on any refusal the helper prints a redacted message to
 stderr and exits non-zero, so git fails closed.
@@ -59,12 +60,24 @@ def _refuse(reason: str) -> int:
     return 1
 
 
+def _erase(sock_path: str | None, nonce: str | None) -> int:
+    """Tell the server git rejected what it served (a 401); never fails git."""
+    if sock_path and nonce:
+        try:
+            _ask(sock_path, {"action": "erase", "nonce": nonce})
+        except (OSError, ValueError):
+            pass
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    if not args or args[0] != "get":
-        return 0
     sock_path = os.environ.get(ENV_SOCKET)
     nonce = os.environ.get(ENV_NONCE)
+    if args and args[0] == "erase":
+        return _erase(sock_path, nonce)
+    if not args or args[0] != "get":
+        return 0
     if not sock_path or not nonce:
         return _refuse("no credential grant for this git call")
     attrs = _read_attributes(sys.stdin)
