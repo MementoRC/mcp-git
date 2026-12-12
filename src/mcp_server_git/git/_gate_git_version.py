@@ -11,7 +11,6 @@ so when rules apply an older git is refused rather than checked partially
 import logging
 import re
 import shutil
-import subprocess
 
 from ..identity.env_policy import build_child_env
 from ..identity.refusal import PROTECTED_PATH_REFUSED, IdentityRefused
@@ -78,16 +77,12 @@ def startup_git_report() -> str:
     exe = str(getattr(git.Git, "GIT_PYTHON_GIT_EXECUTABLE", None) or "git")
     path = shutil.which(exe) or exe
     try:
-        done = subprocess.run(
-            [path, "--version"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-            env=build_child_env(),
-        )
-        text = done.stdout.strip() or done.stderr.strip() or f"exit {done.returncode}"
-    except (OSError, subprocess.SubprocessError) as exc:
+        text = str(
+            git.Git().execute(["git", "--version"], env=build_child_env())
+        ).strip()
+    except GitCommandError as exc:
+        text = f"unavailable ({clean_git_error_text(exc.stderr, 'stderr')})"
+    except OSError as exc:
         text = f"unavailable ({exc})"
     return f"git: {text} at {path} ({_gate_status(_parse(text))})"
 

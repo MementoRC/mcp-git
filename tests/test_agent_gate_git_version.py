@@ -100,6 +100,20 @@ def test_startup_git_report_returns_version_and_path_when_git_is_on_path():
     assert " at /" in report
 
 
+def test_startup_git_report_returns_unavailable_and_refusal_when_git_cannot_run(
+    monkeypatch,
+):
+    def broken(self, *args, **kwargs):
+        raise OSError("git not runnable")
+
+    monkeypatch.setattr(_gate_git_version.git.Git, "execute", broken)
+
+    report = _gate_git_version.startup_git_report()
+
+    assert "unavailable (git not runnable)" in report
+    assert "refused under rules" in report
+
+
 def test_gate_status_returns_pick_refusal_when_version_is_2_39():
     assert "cherry-pick" in _gate_git_version._gate_status((2, 39))
     assert "ok" in _gate_git_version._gate_status((2, 40))
