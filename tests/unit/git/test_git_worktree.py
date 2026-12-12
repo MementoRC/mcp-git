@@ -15,6 +15,8 @@ from mcp_server_git.git.operations_extended import (
 )
 from mcp_server_git.utils.git_import import GitCommandError
 
+pytestmark = pytest.mark.usefixtures("passthrough_head_move")
+
 PORCELAIN_TWO_WORKTREES = """\
 worktree /home/user/project
 HEAD abc12345def67890abc12345def67890abc12345

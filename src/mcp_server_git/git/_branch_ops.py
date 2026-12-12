@@ -6,8 +6,10 @@ from typing import Any, Literal
 
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
+from ._head_move_gate import gated_head_move
 from ._ignored_guard import ignored_overwrite_failure
 from ._lock_retry import run_index_op
+from ._pinned_checkout import head_state, verify_checkout
 from .error_text import clean_git_error_text
 
 logger = logging.getLogger(__name__)
@@ -53,6 +55,16 @@ def _remote_ref_names(repo: Repo) -> list[str]:
     return names
 
 
+def _create_at(repo: Repo, branch_name: str, sha: str | None, checkout: bool) -> str:
+    """Create *branch_name* (at the pinned *sha*, else HEAD); switch to it on request."""
+    new_head = (
+        repo.create_head(branch_name, sha) if sha else repo.create_head(branch_name)
+    )
+    if checkout:
+        return _checkout_new_branch(repo, new_head, branch_name)
+    return f"✅ Created branch '{branch_name}' (HEAD unchanged)"
+
+
 def git_create_branch(
     repo: Repo,
     branch_name: str,
@@ -85,13 +97,14 @@ def git_create_branch(
             if effective_base not in all_branches:
                 return fail(f"❌ Base branch '{effective_base}' not found")
 
-            new_head = repo.create_head(branch_name, effective_base)
-        else:
-            new_head = repo.create_head(branch_name)
-
-        if checkout:
-            return _checkout_new_branch(repo, new_head, branch_name)
-        return f"✅ Created branch '{branch_name}' (HEAD unchanged)"
+            # The branch starts at the start point (and HEAD follows it with
+            # checkout): check what it brings in, even when HEAD stays put.
+            return gated_head_move(
+                repo,
+                effective_base,
+                lambda sha: _create_at(repo, branch_name, sha, checkout),
+            )
+        return _create_at(repo, branch_name, None, checkout)
 
     except GitCommandError as e:
         return fail(
@@ -135,6 +148,32 @@ def _checkout_orphan(repo: Repo, branch_name: str) -> str:
     )
 
 
+def _switch(
+    repo: Repo,
+    args: list[str],
+    ref: str,
+    sha: str,
+    success: str,
+    allow_overwrite_ignored: bool,
+) -> str:
+    """Run the planned checkout; a start point named by *ref* is pinned to *sha*."""
+    blocked = ignored_overwrite_failure(
+        repo, ref, "switch to", allow=allow_overwrite_ignored
+    )
+    if blocked:
+        return blocked
+    pinned = [sha if arg == ref and len(args) > 1 else arg for arg in args]
+    before = head_state(repo)
+    repo.git.checkout(*pinned)
+    # A bare name is re-resolved by git: HEAD must still be the checked SHA.
+    refused = verify_checkout(repo, sha, before)
+    if refused:
+        return refused
+    if args[0] == "-b" and len(args) > 1:  # a SHA start point sets no upstream
+        repo.git.branch(f"--set-upstream-to={ref}", args[1])
+    return success
+
+
 def git_checkout(
     repo: Repo,
     branch_name: str,
@@ -155,13 +194,11 @@ def git_checkout(
         if isinstance(plan, str):
             return plan
         args, ref, success = plan
-        blocked = ignored_overwrite_failure(
-            repo, ref, "switch to", allow=allow_overwrite_ignored
+        return gated_head_move(
+            repo,
+            ref,
+            lambda sha: _switch(repo, args, ref, sha, success, allow_overwrite_ignored),
         )
-        if blocked:
-            return blocked
-        repo.git.checkout(*args)
-        return success
 
     except GitCommandError as e:
         return fail(f"❌ Checkout failed: {clean_git_error_text(e.stderr, 'stderr')}")
