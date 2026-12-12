@@ -186,7 +186,9 @@ def _register_git_tools(interface: Any, git_service: Any):
         ),
         ToolDefinition(
             name="git_reset",
-            implementation=wrap_repo_op(git_ops.git_reset, mutates_index=True),
+            implementation=wrap_repo_op(
+                serialized(git_ops.git_reset), mutates_index=True
+            ),
             description="Reset repository with advanced options (--soft, --mixed, --hard)",
             schema=GitReset.model_json_schema(),
             domain="git",
@@ -233,7 +235,7 @@ def _register_git_tools(interface: Any, git_service: Any):
         ),
         ToolDefinition(
             name="git_create_branch",
-            implementation=wrap_repo_op(git_ops.git_create_branch),
+            implementation=wrap_repo_op(serialized(git_ops.git_create_branch)),
             description="Creates a new branch from an optional base branch",
             schema=GitCreateBranch.model_json_schema(),
             domain="git",
