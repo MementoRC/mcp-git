@@ -22,6 +22,10 @@ CORRUPT = [
     'version = 1\n[repos."not a slug"]\ndetected_at = "x"\n',
     'version = 1\n[repos."a/one"]\nwhen = "x"\n',
     "\xff\xfe not toml",
+    'version = true\n[repos."a/one"]\ndetected_at = "x"\n',  # True == 1 in Python
+    'version = 1.0\n[repos."a/one"]\ndetected_at = "x"\n',  # 1.0 == 1 in Python
+    'version = 1\nextra = 1\n[repos."a/one"]\ndetected_at = "x"\n',  # unknown top key
+    'version = 1\n[repos."a/one"]\ndetected_at = "x"\nnote = "y"\n',  # unknown entry key
 ]
 
 

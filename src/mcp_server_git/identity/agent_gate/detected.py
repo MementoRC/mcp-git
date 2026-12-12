@@ -35,6 +35,8 @@ logger = logging.getLogger(__name__)
 __all__ = ["DetectedGateError", "detected_repos", "record_detected", "reset_detected"]
 
 _SLUG = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
+_TOP_KEYS = frozenset({"version", "repos"})
+_ENTRY_KEYS = frozenset({"detected_at"})
 _lock = threading.RLock()
 _known: dict[str, str] = {}  # slug (lower) -> detected_at (UTC ISO)
 _seen: tuple[str, int, int] | None = None
@@ -67,13 +69,19 @@ def _parse(text: str) -> dict[str, str]:
     """``{slug: detected_at}``; ``ValueError`` when the shape is wrong."""
     data: dict[str, Any] = tomllib.loads(text)
     repos = data.get("repos")
-    if data.get("version") != 1 or not isinstance(repos, dict):
+    version = data.get("version")
+    # ``True == 1`` and ``1.0 == 1`` in Python; only a real integer 1 is accepted.
+    if type(version) is not int or version != 1 or not isinstance(repos, dict):
         raise ValueError("not a version 1 detected.toml")
+    if unknown := set(data) - _TOP_KEYS:
+        raise ValueError(f"unknown top-level key(s) {sorted(unknown)}")
     found: dict[str, str] = {}
     for slug, entry in repos.items():
         stamp = entry.get("detected_at") if isinstance(entry, dict) else None
         if not isinstance(stamp, str) or not _SLUG.match(slug):
             raise ValueError(f"bad entry {slug!r}")
+        if set(entry) - _ENTRY_KEYS:
+            raise ValueError(f"unknown key(s) in entry {slug!r}")
         found[slug.lower()] = stamp
     return found
 

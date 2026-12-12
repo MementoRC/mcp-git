@@ -278,7 +278,7 @@ def _register_git_tools(interface: Any, git_service: Any):
         ),
         ToolDefinition(
             name="git_push",
-            implementation=wrap_repo_op(git_ops.git_push),
+            implementation=wrap_repo_op(serialized(git_ops.git_push)),
             description="Push commits to remote repository",
             schema=GitPush.model_json_schema(),
             domain="git",
@@ -408,7 +408,9 @@ def _register_git_tools(interface: Any, git_service: Any):
         ),
         ToolDefinition(
             name="git_stash_push",
-            implementation=wrap_repo_op(git_ops.git_stash_push, mutates_index=True),
+            implementation=wrap_repo_op(
+                serialized(git_ops.git_stash_push), mutates_index=True
+            ),
             description="Create a new stash with optional message",
             schema=GitStashPush.model_json_schema(),
             domain="git",
@@ -424,7 +426,9 @@ def _register_git_tools(interface: Any, git_service: Any):
         ),
         ToolDefinition(
             name="git_stash_drop",
-            implementation=wrap_repo_op(git_ops.git_stash_drop, mutates_index=True),
+            implementation=wrap_repo_op(
+                serialized(git_ops.git_stash_drop), mutates_index=True
+            ),
             description="Remove a stash without applying it",
             schema=GitStashDrop.model_json_schema(),
             domain="git",

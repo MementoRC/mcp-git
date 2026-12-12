@@ -34,15 +34,27 @@ def _clean_git_env() -> dict[str, str]:
     return {k: v for k, v in env.items() if k not in _GIT_ENV_KEYS}
 
 
+#: Longest a stash git command may run. ``git_stash_pop`` holds the repository
+#: gate lock across ``stash apply``; a hung merge driver or filter must not hold
+#: it forever. On expiry the child is killed and the call fails (returncode 124).
+GIT_TIMEOUT_SECONDS = 120
+_TIMED_OUT = 124
+
+
 def _run_git(args: list[str], cwd: str) -> subprocess.CompletedProcess[str]:
     """Run a git command in *cwd* with a worktree-safe environment."""
-    return subprocess.run(
-        ["git", *args],
-        cwd=cwd,
-        env=_clean_git_env(),
-        capture_output=True,
-        text=True,
-    )
+    try:
+        return subprocess.run(
+            ["git", *args],
+            cwd=cwd,
+            env=_clean_git_env(),
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:  # run() has already killed the child
+        message = f"git {args[0]} timed out after {GIT_TIMEOUT_SECONDS}s and was killed"
+        return subprocess.CompletedProcess(["git", *args], _TIMED_OUT, "", message)
 
 
 def git_stash_list(repo: Repo) -> str:
@@ -133,9 +145,11 @@ def git_stash_pop(repo: Repo, stash_id: str | None = None) -> str:
     if error := _pop_precheck_error(repo, stash_id):
         return error
     selector = stash_id or "stash@{0}"
-    pinned: list[str] = []  # the SHA resolved inside the gate lock, if any
+    pinned: list[str] = []  # the SHA the check resolved, if any
+    checked: list[bool] = []  # the check ran (it runs only when a rule applies)
 
     def paths() -> list[str]:
+        checked.append(True)
         sha = _resolve_stash(repo, selector)
         if sha is None:
             return []  # run() reports the missing stash
@@ -143,7 +157,10 @@ def git_stash_pop(repo: Repo, stash_id: str | None = None) -> str:
         return _stash_paths(repo, sha)
 
     def run() -> str:
-        sha = pinned[0] if pinned else _resolve_stash(repo, selector)
+        # After a check never resolve again: a stash pushed since was not checked.
+        sha = pinned[0] if pinned else None
+        if sha is None and not checked:
+            sha = _resolve_stash(repo, selector)
         if sha is None:
             return fail(f"❌ Stash pop failed: no such stash {selector}")
         return _git_stash_pop(repo, stash_id, selector, sha)
