@@ -10,10 +10,10 @@ from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
 from ._commit_options import commit_option_args
 from ._commit_runner import CommitTimeoutError, run_commit_process
+from ._commit_snapshot import snapshot_commit
 from ._gpg import resolve_gpg_key
 from ._lock_retry import READ_ONLY_ENV
 from ._no_verify_guard import no_verify_refusal
-from ._protected_paths import gated_call, staged_paths
 from .error_text import clean_git_error_text
 
 logger = logging.getLogger(__name__)
@@ -71,11 +71,11 @@ def git_commit(
     )
     if option_error:
         return option_error
-    return gated_call(
+    return snapshot_commit(
         repo,
-        lambda: staged_paths(repo, amend),
-        lambda: _git_commit_once(
-            repo, option_args, amend, gpg_sign, gpg_key_id, allow_empty, no_verify
+        amend,
+        lambda env: _git_commit_once(
+            repo, option_args, amend, gpg_sign, gpg_key_id, allow_empty, no_verify, env
         ),
     )
 
@@ -192,8 +192,12 @@ def _git_commit_once(
     gpg_key_id: str | None,
     allow_empty: bool,
     no_verify: bool = False,
+    index_env: dict[str, str] | None = None,
 ) -> str:
-    """Commit staged changes with optional amend, GPG signing and automatic security enforcement"""
+    """Commit staged changes with optional amend, GPG signing and automatic security enforcement
+
+    ``index_env`` (``GIT_INDEX_FILE``) points the commit at the checked snapshot.
+    """
     if no_verify and (refusal := no_verify_refusal(repo)):
         return refusal
     try:
@@ -223,10 +227,9 @@ def _git_commit_once(
         cmd = _build_commit_cmd(
             option_args, amend, allow_empty, force_key_id, no_verify
         )
+        extra_env = {**(identity.commit_env() if identity else {}), **(index_env or {})}
         try:
-            result = run_commit_process(
-                cmd, repo.working_dir, identity.commit_env() if identity else None
-            )
+            result = run_commit_process(cmd, repo.working_dir, extra_env or None)
         except CommitTimeoutError as timeout_err:
             return fail(
                 f"❌ Commit failed: {timeout_err}\n"
