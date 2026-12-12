@@ -76,12 +76,42 @@ def default_remote_url(repo: Repo) -> str:
     return effective_remote_url(repo, remote)
 
 
-def _selected(path: str, paths: list[str] | None) -> bool:
-    if not paths:
-        return True
-    return any(
-        path == p.rstrip("/") or path.startswith(p.rstrip("/") + "/") for p in paths
+_GLOB_CHARS = frozenset("*?[\\")
+
+
+def _normalise(selector: str) -> str:
+    """Drop leading ``./`` and trailing ``/`` so ``./x/`` and ``x`` compare equal."""
+    while selector.startswith("./"):
+        selector = selector[2:]
+    return selector.rstrip("/")
+
+
+def _is_literal(selector: str) -> bool:
+    """A plain relative path: anything git could expand or re-root is not."""
+    return not (
+        selector in ("", ".")
+        or selector.startswith(("/", ":"))
+        or ".." in selector
+        or _GLOB_CHARS & set(selector)
     )
+
+
+def _literal_selectors(paths: list[str] | None) -> list[str] | None:
+    """Normalised selectors, or None (check every submodule) if any is not literal.
+
+    Pathspec magic, globs, ``.`` and ``..`` select submodules a prefix compare
+    cannot predict, so they fail closed to the whole set.
+    """
+    if not paths:
+        return None
+    selectors = [_normalise(p) for p in paths]
+    return selectors if all(_is_literal(s) for s in selectors) else None
+
+
+def _selected(path: str, selectors: list[str] | None) -> bool:
+    if selectors is None:
+        return True
+    return any(path == s or path.startswith(s + "/") for s in selectors)
 
 
 def _child_repo(root: Path, path: str) -> Repo | None:
@@ -102,13 +132,15 @@ def collect_submodule_urls(
 ) -> list[str]:
     """Absolute URLs of *repo*'s submodules and of their checked-out submodules.
 
-    *paths* (top level only) keeps just the submodules a command will touch.
+    *paths* (top level only) keeps just the submodules a command will touch;
+    selectors that are not plain relative paths select every submodule.
     """
     base = base or default_remote_url(repo)
     root = Path(repo.working_dir or ".")
+    selectors = _literal_selectors(paths)
     urls: list[str] = []
     for path, raw in _entries(repo):
-        if depth == 0 and not _selected(path, paths):
+        if depth == 0 and not _selected(path, selectors):
             continue
         url = resolve_submodule_url(raw, base)
         urls.append(url)

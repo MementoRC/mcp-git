@@ -155,6 +155,61 @@ def test_submodule_auth_refuses_when_submodules_map_to_different_identities(
     assert "different identities" in str(exc.value)
 
 
+_BOTH = ("acme/a", "acme/b")
+
+
+@pytest.mark.parametrize(
+    ("selectors", "expected"),
+    [
+        (["a"], ("acme/a",)),
+        (["./a"], ("acme/a",)),
+        (["a/"], ("acme/a",)),
+        (["./a/"], ("acme/a",)),
+        (["a", "b"], _BOTH),
+        (["a/inner"], ()),
+        (["*"], _BOTH),
+        (["a*"], _BOTH),
+        (["a?"], _BOTH),
+        (["[a]"], _BOTH),
+        (["a\\"], _BOTH),
+        (["."], _BOTH),
+        (["./"], _BOTH),
+        ([""], _BOTH),
+        (["a", ""], _BOTH),
+        ([":(glob)a"], _BOTH),
+        ([":/a"], _BOTH),
+        (["../a"], _BOTH),
+        (["a/../b"], _BOTH),
+        (["/abs/a"], _BOTH),
+    ],
+)
+def test_submodule_auth_checks_expected_urls_when_selectors_given(
+    tmp_path, monkeypatch, selectors, expected
+):
+    _identities(tmp_path, monkeypatch, strict=True, owners={"bot": ("acme", BOT_TOKEN)})
+    modules = _module("a", "../a.git") + _module("b", "../b.git")
+    repo = _super_repo(tmp_path, modules)
+
+    auth = submodule_transport_auth(repo, selectors)
+
+    assert (auth.targets if auth else ()) == expected
+
+
+def test_submodule_auth_refuses_when_glob_selector_reaches_unmapped_owner_in_strict(
+    tmp_path, monkeypatch
+):
+    _identities(tmp_path, monkeypatch, strict=True, owners={"bot": ("acme", BOT_TOKEN)})
+    modules = _module("a", "../a.git") + _module(
+        "b", "https://github.com/stranger/b.git"
+    )
+    repo = _super_repo(tmp_path, modules)
+
+    with pytest.raises(IdentityRefused) as exc:
+        submodule_transport_auth(repo, ["a*"])
+
+    assert exc.value.target == "stranger/b"
+
+
 def _stub_git(tmp_path: Path, monkeypatch) -> Path:
     """A ``git`` that dumps its argv and env for network subcommands, then exits."""
     dump = tmp_path / "child.dump"
