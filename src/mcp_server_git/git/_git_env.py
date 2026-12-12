@@ -14,6 +14,7 @@ child. The one place the final merged mapping is visible is the module-level
 """
 
 import logging
+import os
 import shlex
 import sys
 from collections.abc import Mapping, Sequence
@@ -23,6 +24,7 @@ from typing import Any
 from ..identity.credential_wire import ENV_NONCE, ENV_SOCKET, HELPER_MODULE
 from ..identity.env_policy import SIGNING_SUBCOMMANDS, build_child_env
 from ..identity.policy import is_strict
+from ..identity.ssh_signing import ssh_signing_format
 from ..utils.git_import import git as _gitpython
 
 logger = logging.getLogger(__name__)
@@ -104,20 +106,48 @@ def _append_config(env: dict[str, str], entries: list[tuple[str, str]]) -> None:
     env["GIT_CONFIG_COUNT"] = str(start + len(entries))
 
 
+def _repo_dir(command: Any, cwd: Any) -> str | None:
+    """Repo dir of an argv: *cwd* with any leading ``-C`` options applied."""
+    path = os.fspath(cwd) if cwd else None
+    if isinstance(command, Sequence) and not isinstance(command, str):
+        args = iter(str(a) for a in command[1:])
+        for arg in args:
+            if arg == "-C":
+                target = next(args, None)
+                if target is None:
+                    return None
+                path = os.path.join(path, target) if path else target
+            elif arg in _VALUE_OPTIONS:
+                next(args, None)
+            elif not arg.startswith("-"):
+                break
+    return path if path and os.path.isabs(path) else None
+
+
+def _keeps_ssh_socket(sub: str | None, command: Any, cwd: Any) -> bool:
+    """Signing subcommand in a repo whose effective gpg.format is ssh."""
+    return sub in SIGNING_SUBCOMMANDS and ssh_signing_format(_repo_dir(command, cwd))
+
+
 def git_env(
     command: Any = None,
     base: Mapping[str, str] | None = None,
     *,
     extra: Mapping[str, str] | None = None,
+    cwd: Any = None,
 ) -> dict[str, str]:
     """Full child env for a git invocation (never merged over ``os.environ``).
 
     *command* is the argv (or None for a non-network call). Network
     subcommands also get ``GIT_TERMINAL_PROMPT=0``, the credential-helper
     reset plus injected helper, and (strict mode) the SSH refusals.
+    ``SSH_AUTH_SOCK`` survives only for a signing subcommand in a repo (from
+    *cwd* and ``-C``) with ``gpg.format=ssh``; undeterminable means dropped.
     """
     sub = git_subcommand(command)
-    env = build_child_env(base, signing=sub in SIGNING_SUBCOMMANDS, extra=extra)
+    env = build_child_env(
+        base, signing=_keeps_ssh_socket(sub, command, cwd), extra=extra
+    )
     if sub not in NETWORK_SUBCOMMANDS:
         return env
     strict = is_strict()
@@ -138,7 +168,8 @@ def install_git_env_hook() -> None:
     def popen(
         command: Any, *args: Any, env: Mapping[str, str] | None = None, **kw: Any
     ):
-        return original(command, *args, env=git_env(command, env), **kw)
+        child_env = git_env(command, env, cwd=kw.get("cwd"))
+        return original(command, *args, env=child_env, **kw)
 
     setattr(popen, _HOOK_MARK, True)
     cmd.safer_popen = popen

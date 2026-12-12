@@ -5,6 +5,7 @@ import subprocess
 
 from ..identity.env_policy import build_child_env
 from ..identity.refusal import PROTECTED_PATH_REFUSED, IdentityRefused
+from ..identity.ssh_signing import ssh_signing_format
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import ToolFailure, fail
 from ._commit_ops import signing_enforced
@@ -455,7 +456,10 @@ def _run_continue(repo: Repo, operation: str) -> str:
         text=True,
         timeout=60,  # 60 second timeout for continue operations
         # Headless server has no editor; "true" accepts the prepared message as-is
-        env=build_child_env(signing=True, extra={"GIT_EDITOR": "true"}),
+        env=build_child_env(
+            signing=ssh_signing_format(repo.working_dir),
+            extra={"GIT_EDITOR": "true"},
+        ),
     )
 
     if result.returncode == 0:

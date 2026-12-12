@@ -8,6 +8,7 @@ from typing import Any
 
 # Safe git import that handles ClaudeCode redirector conflicts
 from ..identity.env_policy import build_child_env
+from ..identity.ssh_signing import ssh_signing_format
 from ..utils.git_import import Repo
 from ..utils.tool_failure import fail
 
@@ -120,7 +121,7 @@ def _check_latest_commit_signature(
             cwd=repo.working_dir,
             capture_output=True,
             text=True,
-            env=build_child_env(signing=True),
+            env=build_child_env(signing=ssh_signing_format(repo.working_dir)),
         )
         if verify_result.returncode != 0:
             warnings.append("Could not verify commit signatures")
