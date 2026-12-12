@@ -18,6 +18,7 @@ SERIALIZED_TOOLS = [
     "git_push",
     "git_stash_push",
     "git_stash_drop",
+    "git_create_branch",
     "git_checkout",
     "git_update_index",
     "git_abort",

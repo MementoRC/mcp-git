@@ -9,8 +9,8 @@ from git import GitCommandError, Repo
 
 from mcp_server_git.git import _commit_ops, _commit_snapshot, _protected_paths
 from mcp_server_git.git._commit_ops import git_commit
-from mcp_server_git.git._commit_snapshot import tree_paths
 from mcp_server_git.git._commit_runner import CommitProcessResult
+from mcp_server_git.git._commit_snapshot import tree_paths
 from mcp_server_git.identity.refusal import PROTECTED_PATH_REFUSED
 from mcp_server_git.utils.tool_failure import ToolFailure
 from tests._agent_gate_helpers import commit_all, make_repo, protect, staged
