@@ -103,7 +103,12 @@ async def verify(cred: Credential, target: str | None) -> None:
             ``IDENTITY_UNAVAILABLE`` when strict and the login is unverifiable.
     """
     policy = current_policy()
-    if not policy.owner_logins or cred.expires_at is not None:
+    if not policy.owner_logins:
+        return
+    if cred.expires_at is not None:
+        # App installation token: minted from an owner-configured App, so the
+        # actor is the App's bot, never the owner's account. GET /app is not
+        # called and no slug check is done, on purpose.
         return
     login = await _login_of(cred, target)
     policy = current_policy()  # re-read: identities.toml may reload during the await
