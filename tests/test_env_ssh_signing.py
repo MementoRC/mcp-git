@@ -51,8 +51,30 @@ def test_git_env_drops_socket_for_commit_when_format_is_not_ssh(tmp_path, fmt):
     assert "SSH_AUTH_SOCK" not in env
 
 
-def test_git_env_drops_socket_for_commit_when_repo_is_unknown(tmp_path):
+def test_git_env_drops_socket_for_commit_when_repo_is_unknown(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     env = git_env(["git", "commit", "-m", "x"])
+    assert "SSH_AUTH_SOCK" not in env
+
+
+def test_git_env_keeps_socket_for_relative_c_option_when_format_is_ssh(
+    tmp_path, monkeypatch
+):
+    _repo(tmp_path, "ssh")
+    monkeypatch.chdir(tmp_path)
+    env = git_env(["git", "-C", "repo", "commit", "-m", "x"])
+    assert env["SSH_AUTH_SOCK"] == SOCK
+
+
+def test_git_env_keeps_socket_for_commit_when_c_override_is_ssh(tmp_path):
+    repo = _repo(tmp_path, "openpgp")
+    env = git_env(["git", "-c", "gpg.format=ssh", "commit", "-m", "x"], cwd=repo)
+    assert env["SSH_AUTH_SOCK"] == SOCK
+
+
+def test_git_env_drops_socket_for_commit_when_c_override_is_not_ssh(tmp_path):
+    repo = _repo(tmp_path, "ssh")
+    env = git_env(["git", "-c", "gpg.format=openpgp", "commit", "-m", "x"], cwd=repo)
     assert "SSH_AUTH_SOCK" not in env
 
 

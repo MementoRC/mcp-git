@@ -8,6 +8,7 @@ one evicts it (:func:`evict_token`) so the next call re-mints.
 """
 
 import asyncio
+import threading
 from datetime import UTC, datetime, timedelta
 
 from .app_api import Ctx, lookup_installation, mint_token
@@ -24,6 +25,8 @@ REFRESH_MARGIN = timedelta(minutes=5)
 # Tokens are scoped to one repository when the target names one, so the repo is
 # part of the key; the lock key is the target, which has the same granularity.
 _tokens: dict[tuple[str, int, int, str], Credential] = {}
+# Guards every _tokens access: evict_token runs on the credential server thread.
+_tokens_lock = threading.Lock()
 _installations: dict[tuple[str, int, str], int] = {}
 _locks: dict[tuple[str, int, str, int], asyncio.Lock] = {}
 
@@ -33,14 +36,16 @@ def _now() -> datetime:
 
 
 def reset_app_caches() -> None:
-    _tokens.clear()
+    with _tokens_lock:
+        _tokens.clear()
     _installations.clear()
     _locks.clear()
 
 
 def _invalidate_on_reload() -> None:
     """identities.toml changed: minted tokens and installation ids may be stale."""
-    _tokens.clear()
+    with _tokens_lock:
+        _tokens.clear()
     _installations.clear()
 
 
@@ -49,10 +54,10 @@ on_map_reload(_invalidate_on_reload)
 
 def evict_token(fingerprint: str) -> bool:
     """Drop cached App tokens with *fingerprint* (after a 401). True if any."""
-    # Snapshot first: another event loop may insert while we iterate.
-    stale = [k for k, cred in list(_tokens.items()) if cred.fingerprint == fingerprint]
-    for key in stale:
-        _tokens.pop(key, None)
+    with _tokens_lock:  # erase runs on the server thread, mints on other loops
+        stale = [k for k, c in _tokens.items() if c.fingerprint == fingerprint]
+        for key in stale:
+            del _tokens[key]
     return bool(stale)
 
 
@@ -97,7 +102,8 @@ async def _mint(
 ) -> Credential:
     owner, _, repo = (target or str(iid)).partition("/")
     cred = await mint_token(app_jwt, iid, owner, ctx, repo or None)
-    _tokens[_token_key(app, iid, target, ctx)] = cred
+    with _tokens_lock:
+        _tokens[_token_key(app, iid, target, ctx)] = cred
     return cred
 
 
@@ -111,7 +117,8 @@ def _token_key(
 async def _credential(app: AppSpec, target: str | None, ctx: Ctx) -> Credential:
     app_jwt = _sign(app, ctx)
     iid = await _installation_id(app, app_jwt, target, ctx)
-    cached = _fresh(_tokens.get(_token_key(app, iid, target, ctx)))
+    with _tokens_lock:
+        cached = _fresh(_tokens.get(_token_key(app, iid, target, ctx)))
     if cached:
         return cached
     try:

@@ -90,8 +90,9 @@ def _is_literal(selector: str) -> bool:
     """A plain relative path: anything git could expand or re-root is not."""
     return not (
         selector in ("", ".")
-        or selector.startswith(("/", ":"))
+        or selector.startswith(("/", ":", "-"))
         or ".." in selector
+        or bool({"", "."} & set(selector.split("/")))
         or _GLOB_CHARS & set(selector)
     )
 

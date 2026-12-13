@@ -106,27 +106,36 @@ def _append_config(env: dict[str, str], entries: list[tuple[str, str]]) -> None:
     env["GIT_CONFIG_COUNT"] = str(start + len(entries))
 
 
-def _repo_dir(command: Any, cwd: Any) -> str | None:
-    """Repo dir of an argv: *cwd* with any leading ``-C`` options applied."""
-    path = os.fspath(cwd) if cwd else None
+def _global_options(command: Any, cwd: Any) -> tuple[str, str | None]:
+    """Repo dir and ``-c gpg.format`` override (last wins) of an argv.
+
+    The dir is *cwd* (else the process cwd, which the child inherits) with any
+    leading ``-C`` options applied, relative ones included.
+    """
+    path = os.fspath(cwd) if cwd else os.getcwd()
+    fmt: str | None = None
     if isinstance(command, Sequence) and not isinstance(command, str):
         args = iter(str(a) for a in command[1:])
         for arg in args:
             if arg == "-C":
-                target = next(args, None)
-                if target is None:
-                    return None
-                path = os.path.join(path, target) if path else target
+                path = os.path.join(path, next(args, "."))
+            elif arg == "-c":
+                key, _, value = next(args, "").partition("=")
+                if key.lower() == "gpg.format":
+                    fmt = value
             elif arg in _VALUE_OPTIONS:
                 next(args, None)
             elif not arg.startswith("-"):
                 break
-    return path if path and os.path.isabs(path) else None
+    return os.path.abspath(path), fmt
 
 
 def _keeps_ssh_socket(sub: str | None, command: Any, cwd: Any) -> bool:
-    """Signing subcommand in a repo whose effective gpg.format is ssh."""
-    return sub in SIGNING_SUBCOMMANDS and ssh_signing_format(_repo_dir(command, cwd))
+    """Signing subcommand whose effective gpg.format (``-c`` or repo config) is ssh."""
+    if sub not in SIGNING_SUBCOMMANDS:
+        return False
+    path, fmt = _global_options(command, cwd)
+    return fmt == "ssh" if fmt is not None else ssh_signing_format(path)
 
 
 def git_env(

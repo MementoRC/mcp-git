@@ -141,7 +141,8 @@ def push_transport_auth(
     ensure_push_transport(repo, remote)
     urls = effective_remote_urls(repo, remote, push=True)
     decided = dict.fromkeys(u if is_github_https(u) else configured_url for u in urls)
-    return _merge([resolve_push_auth(repo, u) for u in decided if is_github_https(u)])
+    merged = _merge([resolve_push_auth(repo, u) for u in decided if is_github_https(u)])
+    return _refuse_mixed_host(merged, urls)
 
 
 def submodule_transport_auth(

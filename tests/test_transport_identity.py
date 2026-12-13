@@ -181,6 +181,10 @@ _BOTH = ("acme/a", "acme/b")
         (["../a"], _BOTH),
         (["a/../b"], _BOTH),
         (["/abs/a"], _BOTH),
+        (["--recursive"], _BOTH),
+        (["-q"], _BOTH),
+        (["a/./b"], _BOTH),
+        (["a//b"], _BOTH),
     ],
 )
 def test_submodule_auth_checks_expected_urls_when_selectors_given(

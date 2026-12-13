@@ -6,6 +6,7 @@ import git
 import pytest
 
 from mcp_server_git.git._transport_auth import (
+    push_transport_auth,
     remote_transport_auth,
     submodule_transport_auth,
 )
@@ -108,6 +109,21 @@ def test_submodule_auth_grants_when_ssh_non_github_beside_github_https(
 
     assert auth is not None
     assert auth.targets == ("acme/lib",)
+
+
+def test_push_auth_refuses_when_push_urls_mix_github_and_gitlab_https(
+    tmp_path, monkeypatch
+):
+    _map_acme(tmp_path, monkeypatch)
+    repo = _super_repo(tmp_path)
+    repo.git.remote("set-url", "--push", "origin", SUPER_URL)
+    repo.git.remote("set-url", "--add", "--push", "origin", GITLAB_URL)
+
+    with pytest.raises(IdentityRefused) as exc:
+        push_transport_auth(repo, "origin", SUPER_URL)
+
+    assert exc.value.code == MIXED_HOST_REFUSED
+    assert "gitlab.example.com" in str(exc.value)
 
 
 def test_remote_auth_refuses_when_remote_has_github_and_gitlab_https_urls(
