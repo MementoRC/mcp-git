@@ -38,6 +38,9 @@ class NonceRegistry:
         self._clock = clock
         self._ttl = ttl
         self._grants: dict[str, NonceGrant] = {}
+        # Fingerprints (never tokens) of the credentials served per nonce, so a
+        # git 401 (credential erase) can evict exactly those from the App cache.
+        self._served: dict[str, set[str]] = {}
         self._lock = threading.Lock()
 
     def mint(self, identity: str, targets: Iterable[str]) -> str:
@@ -50,6 +53,7 @@ class NonceRegistry:
     def revoke(self, nonce: str) -> None:
         with self._lock:
             self._grants.pop(nonce, None)
+            self._served.pop(nonce, None)
 
     def lookup(self, nonce: str) -> NonceGrant | None:
         """The grant for a live nonce; an expired one is dropped and not returned."""
@@ -57,8 +61,20 @@ class NonceRegistry:
             grant = self._grants.get(nonce)
             if grant is not None and grant.expires_at <= self._clock():
                 del self._grants[nonce]
+                self._served.pop(nonce, None)
                 return None
             return grant
+
+    def note_served(self, nonce: str, fingerprint: str) -> None:
+        """Remember that a live *nonce* was served the credential *fingerprint*."""
+        with self._lock:
+            if nonce in self._grants:
+                self._served.setdefault(nonce, set()).add(fingerprint)
+
+    def take_served(self, nonce: str) -> tuple[str, ...]:
+        """Fingerprints served to *nonce*, forgotten once returned."""
+        with self._lock:
+            return tuple(self._served.pop(nonce, ()))
 
 
 def match_target(grant: NonceGrant, protocol: str, host: str, path: str) -> str | None:

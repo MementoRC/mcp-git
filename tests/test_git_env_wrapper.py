@@ -178,6 +178,8 @@ def test_gitpython_child_keeps_only_ssh_auth_sock_for_commit_when_strict(
 ):
     _configure(tmp_path, monkeypatch, strict=True, mapped=False)
     repo = _repo(tmp_path, GITHUB_URL)
+    with repo.config_writer() as writer:
+        writer.set_value("gpg", "format", "ssh")
     _plant_secrets(monkeypatch)
     dump = _stub_git(tmp_path, monkeypatch, stop_at_network=False)
 

@@ -7,6 +7,7 @@ import subprocess
 from dataclasses import dataclass
 
 from ..identity.env_policy import build_child_env
+from ..identity.ssh_signing import ssh_signing_format
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +76,8 @@ def run_commit_process(
         cmd,
         cwd=cwd,
         env=build_child_env(
-            signing=True, extra={"GIT_TERMINAL_PROMPT": "0", **(extra_env or {})}
+            signing=ssh_signing_format(cwd),
+            extra={"GIT_TERMINAL_PROMPT": "0", **(extra_env or {})},
         ),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,

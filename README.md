@@ -364,6 +364,10 @@ paths = [".github/workflows/**", "CODEOWNERS", "**/secrets/*.yml"]
 
 **Fail closed**: a `policy.toml` that fails to parse, has unknown keys or wrong types makes every gated/protected decision refuse with "agent-gate policy unreadable" (a missing file means no shared rules). If the slug cannot be resolved while any `[[protected]]` rule exists, protected checks refuse. A missing or zero-length `detected.toml` is "no change". One that exists but cannot be loaded (unreadable, truncated or corrupt TOML, bad schema) keeps the last good in-memory set; with no good set (for example right after a restart) the merge gate refuses with `DETECTED_GATE_UNREADABLE` and a hint naming the file, and mcp-git does not overwrite it. Repair or delete the file to recover.
 
+**Mixed hosts** (non-strict): when a git call would carry a per-call GitHub credential, it also refuses (`MIXED_HOST_REFUSED`, naming the host only) if the same operation contacts a non-GitHub HTTPS host, for example a GitLab submodule. The grant resets inherited credential helpers, so that host would otherwise fail later with git's own auth error. Run the operation separately per host. SSH, `file` and local URLs, and operations with no grant, are unchanged. Strict mode already refuses non-GitHub transport.
+
+**App tokens are not actor-checked**: the owner-login check (`GET /user`) skips GitHub App installation tokens. They are minted from an owner-configured App, so the actor is the App's bot, never the owner's account; no slug check is done either, on purpose.
+
 **Break-glass** is the owner's: edit `policy.toml` by hand (board `oracle-git-configuration`). Agents cannot change it.
 
 **No direct push to `development` or `main`** (all repos, all identities): `git_push` returns `PROTECTED_BRANCH_PUSH_REFUSED` for an explicit branch, any refspec (`src:dst`, `+src:dst`, `HEAD:main`, `:main`), `delete=True`, force variants, wildcard destinations that can match, option-like targets such as `--all`/`--mirror`, and a bare push from a local `main`/`development`. Open a PR to `development` (development PRs to `main`).

@@ -9,10 +9,16 @@ Every URL is expanded through git's ``insteadOf`` rules first: the credential
 grant must name the repository git will actually ask the helper about.
 """
 
+from urllib.parse import urlsplit
+
 from ..identity import slug_from_url
 from ..identity.broker import strict_refusal
 from ..identity.policy import is_strict
-from ..identity.refusal import IDENTITY_UNAVAILABLE, IdentityRefused
+from ..identity.refusal import (
+    IDENTITY_UNAVAILABLE,
+    MIXED_HOST_REFUSED,
+    IdentityRefused,
+)
 from ..utils.git_import import Repo
 from ._push_auth import (
     PushAuth,
@@ -73,6 +79,36 @@ def _merge(auths: list[PushAuth | None]) -> PushAuth | None:
     return PushAuth(present[0].source, targets)
 
 
+def _other_https_host(urls: list[str]) -> str | None:
+    """Host of the first non-GitHub HTTPS URL in *urls* (never userinfo)."""
+    for url in urls:
+        if classify_remote_url(url) is RemoteKind.HTTPS_OTHER:
+            try:
+                return urlsplit(url.strip()).hostname or "unknown"
+            except ValueError:
+                return "unknown"
+    return None
+
+
+def _refuse_mixed_host(auth: PushAuth | None, urls: list[str]) -> PushAuth | None:
+    """Return *auth*; refuse when it would be granted next to a non-GitHub HTTPS URL.
+
+    The grant's ``credential.helper=`` reset drops inherited helpers, so the
+    non-GitHub host would fail later with git's own auth error.
+    """
+    host = _other_https_host(urls) if auth is not None else None
+    if host is not None:
+        raise IdentityRefused(
+            MIXED_HOST_REFUSED,
+            None,
+            None,
+            f"this operation also contacts non-GitHub HTTPS host {host}; the "
+            "per-call GitHub credential would hide that host's own credentials. "
+            "Run the operation separately for each host",
+        )
+    return auth
+
+
 def supplied_url_auth(repo: Repo | None, url: str) -> PushAuth | None:
     """Auth for a caller-supplied *url*, after ``insteadOf`` expansion."""
     return url_transport_auth(effective_remote_url(repo, url))
@@ -82,7 +118,8 @@ def remote_transport_auth(repo: Repo, remote: str) -> PushAuth | None:
     """Auth for every URL git contacts for *remote* (``insteadOf`` applied)."""
     urls = effective_remote_urls(repo, remote)
     auths = [(u, url_transport_auth(u)) for u in urls]
-    return _merge([a for u, a in auths if is_github_https(u)])
+    merged = _merge([a for u, a in auths if is_github_https(u)])
+    return _refuse_mixed_host(merged, urls)
 
 
 def ensure_push_transport(repo: Repo, remote: str) -> None:
@@ -104,7 +141,8 @@ def push_transport_auth(
     ensure_push_transport(repo, remote)
     urls = effective_remote_urls(repo, remote, push=True)
     decided = dict.fromkeys(u if is_github_https(u) else configured_url for u in urls)
-    return _merge([resolve_push_auth(repo, u) for u in decided if is_github_https(u)])
+    merged = _merge([resolve_push_auth(repo, u) for u in decided if is_github_https(u)])
+    return _refuse_mixed_host(merged, urls)
 
 
 def submodule_transport_auth(
@@ -119,4 +157,5 @@ def submodule_transport_auth(
     urls = [effective_remote_url(repo, u) for u in collect_submodule_urls(repo, paths)]
     for url in urls:
         ensure_strict_transport(url)
-    return _merge([url_transport_auth(u) for u in urls if is_github_https(u)])
+    merged = _merge([url_transport_auth(u) for u in urls if is_github_https(u)])
+    return _refuse_mixed_host(merged, urls)

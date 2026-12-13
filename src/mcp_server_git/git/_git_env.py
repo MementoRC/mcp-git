@@ -14,6 +14,7 @@ child. The one place the final merged mapping is visible is the module-level
 """
 
 import logging
+import os
 import shlex
 import sys
 from collections.abc import Mapping, Sequence
@@ -23,6 +24,7 @@ from typing import Any
 from ..identity.credential_wire import ENV_NONCE, ENV_SOCKET, HELPER_MODULE
 from ..identity.env_policy import SIGNING_SUBCOMMANDS, build_child_env
 from ..identity.policy import is_strict
+from ..identity.ssh_signing import ssh_signing_format
 from ..utils.git_import import git as _gitpython
 
 logger = logging.getLogger(__name__)
@@ -104,20 +106,57 @@ def _append_config(env: dict[str, str], entries: list[tuple[str, str]]) -> None:
     env["GIT_CONFIG_COUNT"] = str(start + len(entries))
 
 
+def _global_options(command: Any, cwd: Any) -> tuple[str, str | None]:
+    """Repo dir and ``-c gpg.format`` override (last wins) of an argv.
+
+    The dir is *cwd* (else the process cwd, which the child inherits) with any
+    leading ``-C`` options applied, relative ones included.
+    """
+    path = os.fspath(cwd) if cwd else os.getcwd()
+    fmt: str | None = None
+    if isinstance(command, Sequence) and not isinstance(command, str):
+        args = iter(str(a) for a in command[1:])
+        for arg in args:
+            if arg == "-C":
+                path = os.path.join(path, next(args, "."))
+            elif arg == "-c":
+                key, _, value = next(args, "").partition("=")
+                if key.lower() == "gpg.format":
+                    fmt = value
+            elif arg in _VALUE_OPTIONS:
+                next(args, None)
+            elif not arg.startswith("-"):
+                break
+    return os.path.abspath(path), fmt
+
+
+def _keeps_ssh_socket(sub: str | None, command: Any, cwd: Any) -> bool:
+    """Signing subcommand whose effective gpg.format (``-c`` or repo config) is ssh."""
+    if sub not in SIGNING_SUBCOMMANDS:
+        return False
+    path, fmt = _global_options(command, cwd)
+    return fmt == "ssh" if fmt is not None else ssh_signing_format(path)
+
+
 def git_env(
     command: Any = None,
     base: Mapping[str, str] | None = None,
     *,
     extra: Mapping[str, str] | None = None,
+    cwd: Any = None,
 ) -> dict[str, str]:
     """Full child env for a git invocation (never merged over ``os.environ``).
 
     *command* is the argv (or None for a non-network call). Network
     subcommands also get ``GIT_TERMINAL_PROMPT=0``, the credential-helper
     reset plus injected helper, and (strict mode) the SSH refusals.
+    ``SSH_AUTH_SOCK`` survives only for a signing subcommand in a repo (from
+    *cwd* and ``-C``) with ``gpg.format=ssh``; undeterminable means dropped.
     """
     sub = git_subcommand(command)
-    env = build_child_env(base, signing=sub in SIGNING_SUBCOMMANDS, extra=extra)
+    env = build_child_env(
+        base, signing=_keeps_ssh_socket(sub, command, cwd), extra=extra
+    )
     if sub not in NETWORK_SUBCOMMANDS:
         return env
     strict = is_strict()
@@ -138,7 +177,8 @@ def install_git_env_hook() -> None:
     def popen(
         command: Any, *args: Any, env: Mapping[str, str] | None = None, **kw: Any
     ):
-        return original(command, *args, env=git_env(command, env), **kw)
+        child_env = git_env(command, env, cwd=kw.get("cwd"))
+        return original(command, *args, env=child_env, **kw)
 
     setattr(popen, _HOOK_MARK, True)
     cmd.safer_popen = popen

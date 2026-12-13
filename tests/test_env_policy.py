@@ -126,6 +126,7 @@ def test_commit_child_keeps_only_ssh_auth_sock_of_stripped_vars_when_strict(
 ):
     _set_policy(tmp_path, monkeypatch, strict=True)
     _plant_secrets(monkeypatch)
+    subprocess.run(["git", "config", "gpg.format", "ssh"], cwd=repo_dir, check=True)
     dump = _stub_git(tmp_path, monkeypatch)
     run_commit_process(["git", "commit", "--allow-empty", "-m", "x"], str(repo_dir))
     names = _dumped_names(dump)
