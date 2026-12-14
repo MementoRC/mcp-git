@@ -3,8 +3,9 @@
 * ``*`` / ``?`` / ``[...]`` never cross a ``/``.
 * ``**`` as a whole segment: leading ``**/`` and middle ``/**/`` match zero or
   more directories; trailing ``/**`` matches everything inside.
-* Patterns are anchored at the repo root (a leading ``/`` is optional). Use
-  ``**/name`` to match at any depth.
+* Patterns are anchored at the repo root (a leading ``/`` is optional here, but
+  policy loading rejects absolute, ``~`` and ``..`` patterns via
+  :func:`check_policy_glob`). Use ``**/name`` to match at any depth.
 * A pattern that matches a directory covers everything beneath it, so
   ``.github/workflows`` protects ``.github/workflows/ci.yml``.
 * ``!`` negation is not supported (there are no exemptions).
@@ -12,7 +13,7 @@
 
 import re
 
-__all__ = ["compile_glob", "matches_any", "normalize_repo_path"]
+__all__ = ["check_policy_glob", "compile_glob", "matches_any", "normalize_repo_path"]
 
 
 def _class_regex(segment: str, start: int) -> tuple[str, int] | None:
@@ -40,6 +41,15 @@ def _segment_regex(segment: str) -> str:
         out.append({"*": "[^/]*", "?": "[^/]"}.get(char) or re.escape(char))
         i += 1
     return "".join(out)
+
+
+def check_policy_glob(pattern: str) -> None:
+    """``ValueError`` for a policy glob that is absolute, ``~``-based or has ``..``."""
+    stripped = pattern.strip()
+    if stripped.startswith(("/", "~")):
+        raise ValueError(f"absolute or home-relative glob {pattern!r}")
+    if ".." in stripped.split("/"):
+        raise ValueError(f"'..' segment in glob {pattern!r}")
 
 
 def compile_glob(pattern: str) -> re.Pattern[str]:

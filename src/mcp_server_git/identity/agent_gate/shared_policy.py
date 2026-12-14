@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import IdentityError
-from .globs import compile_glob
+from .globs import check_policy_glob, compile_glob
 from .paths import policy_path
 
 __all__ = [
@@ -60,7 +60,7 @@ class SharedPolicy:
 
 
 _lock = threading.Lock()
-_cached: tuple[tuple[str, int, int], SharedPolicy] | None = None
+_cached: tuple[tuple[str, int, int, int], SharedPolicy] | None = None
 
 
 def _bad(path: Path, message: str) -> AgentGatePolicyError:
@@ -97,7 +97,11 @@ def _parse_rule(entry: Any, index: int, path: Path) -> ProtectedRule:
     if mode not in MODES:
         raise _bad(path, f"{where}.mode must be one of {', '.join(MODES)}")
     globs = _str_list(entry, "paths", where, path)
+    if not globs:
+        raise _bad(path, f"{where}.paths must be a non-empty list")
     try:
+        for g in globs:
+            check_policy_glob(g)
         patterns = tuple(compile_glob(g) for g in globs)
     except ValueError as exc:
         raise _bad(path, f"{where}.paths: {exc}") from exc
@@ -126,7 +130,7 @@ def parse_policy(text: str, path: Path) -> SharedPolicy:
         raise _bad(path, f"not valid TOML: {exc}") from exc
     _unknown(data, ("version", "gated", "protected"), "top level", path)
     version = data.get("version")
-    if isinstance(version, bool) or version != 1:
+    if type(version) is not int or version != 1:
         raise _bad(path, "version must be 1")
     repos, names = _parse_gated(data.get("gated", {}), path)
     entries = data.get("protected", [])
@@ -146,11 +150,11 @@ def shared_policy() -> SharedPolicy:
     path = policy_path()
     try:
         stat = path.stat()
-    except (FileNotFoundError, NotADirectoryError):
+    except FileNotFoundError:
         return SharedPolicy()
-    except OSError as exc:
+    except OSError as exc:  # includes NotADirectoryError: fail closed
         raise _bad(path, str(exc)) from exc
-    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    key = (str(path), stat.st_ino, stat.st_mtime_ns, stat.st_size)
     with _lock:
         if _cached is None or _cached[0] != key:
             try:

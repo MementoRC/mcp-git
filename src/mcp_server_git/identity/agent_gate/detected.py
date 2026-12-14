@@ -39,7 +39,7 @@ _TOP_KEYS = frozenset({"version", "repos"})
 _ENTRY_KEYS = frozenset({"detected_at"})
 _lock = threading.RLock()
 _known: dict[str, str] = {}  # slug (lower) -> detected_at (UTC ISO)
-_seen: tuple[str, int, int] | None = None
+_seen: tuple[str, int, int, int] | None = None
 _unsaved = False  # a known slug that could not be written yet
 _loaded_ok = False  # a good file was loaded (or written) in this process
 _load_error: str | None = None  # the file exists but its last load failed
@@ -105,11 +105,11 @@ def _refresh() -> None:
     path = detected_path()
     try:
         stat = path.stat()
-        key = (str(path), stat.st_mtime_ns, stat.st_size)
+        key = (str(path), stat.st_ino, stat.st_mtime_ns, stat.st_size)
         if key == _seen:
             return
         text = path.read_text(encoding="utf-8")
-    except (FileNotFoundError, NotADirectoryError):
+    except FileNotFoundError:
         _load_error = None
         return
     except (OSError, UnicodeDecodeError) as exc:
@@ -184,7 +184,7 @@ def _write() -> None:
             pass
         raise
     stat = path.stat()
-    _seen = (str(path), stat.st_mtime_ns, stat.st_size)
+    _seen = (str(path), stat.st_ino, stat.st_mtime_ns, stat.st_size)
 
 
 def _must_refuse() -> bool:
