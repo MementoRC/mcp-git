@@ -330,7 +330,7 @@ Files live in `~/.config/agent-gate/` (override with `MCP_GIT_AGENT_GATE_DIR`):
 
 | File | Written by | mcp-git |
 |------|-----------|---------|
-| `policy.toml` | the **owner, by hand** | reads only (mtime reload); never writes it |
+| `policy.toml` | the **owner, by hand** | reads only (reload keyed by inode, mtime and size); never writes it |
 | `detected.toml` | **mcp-git only**, atomically (temp file + `os.replace`, file 0600, dir 0700) | add-only: repos found by the active-ruleset auto-detect, each with `detected_at` (UTC) |
 
 ```toml

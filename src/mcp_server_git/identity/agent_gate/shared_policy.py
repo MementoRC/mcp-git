@@ -1,6 +1,6 @@
 """``policy.toml``: the owner-written shared agent-gate policy (schema v1).
 
-mcp-git only READS this file (mtime-based reload) and never writes it::
+mcp-git only READS this file (reload keyed by inode, mtime and size) and never writes it::
 
     version = 1
     [gated]
@@ -141,7 +141,7 @@ def parse_policy(text: str, path: Path) -> SharedPolicy:
 
 
 def shared_policy() -> SharedPolicy:
-    """The current shared policy (cached per mtime); missing file means empty.
+    """The current shared policy (cached per inode, mtime and size); missing file means empty.
 
     Raises:
         AgentGatePolicyError: the file exists but is unreadable or invalid.
