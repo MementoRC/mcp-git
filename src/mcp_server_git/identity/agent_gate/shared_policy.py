@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import IdentityError
-from .globs import check_policy_glob, compile_glob
+from .globs import compile_glob, normalize_policy_glob
 from .paths import policy_path
 
 __all__ = [
@@ -100,8 +100,7 @@ def _parse_rule(entry: Any, index: int, path: Path) -> ProtectedRule:
     if not globs:
         raise _bad(path, f"{where}.paths must be a non-empty list")
     try:
-        for g in globs:
-            check_policy_glob(g)
+        globs = [normalize_policy_glob(g) for g in globs]
         patterns = tuple(compile_glob(g) for g in globs)
     except ValueError as exc:
         raise _bad(path, f"{where}.paths: {exc}") from exc

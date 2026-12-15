@@ -16,6 +16,7 @@ from mcp_server_git.identity.agent_gate import (
     shared_policy,
 )
 from mcp_server_git.identity.agent_gate.detected import DetectedGateError
+from mcp_server_git.identity.agent_gate.globs import matches_any
 from tests._agent_gate_helpers import make_repo, write_policy
 
 RULE = '[[protected]]\nrepo = "a/b"\nmode = "deny"\n'
@@ -52,6 +53,31 @@ def test_shared_policy_raises_when_glob_is_absolute_home_or_dotdot(glob):
 def test_shared_policy_accepts_when_glob_only_contains_dots_in_names():
     write_policy(f'version = 1\n{RULE}paths = ["a..b/**", ".github"]\n')
     assert shared_policy().protected[0].paths == ("a..b/**", ".github")
+
+
+@pytest.mark.parametrize(
+    ("glob", "stored", "path"),
+    [
+        ("./src/**", "src/**", "src/a.py"),
+        ("src//x.py", "src/x.py", "src/x.py"),
+        ("src/./x.py", "src/x.py", "src/x.py"),
+        ("./src/", "src", "src/a.py"),
+    ],
+)
+def test_shared_policy_protects_path_when_glob_has_dot_or_empty_segments(
+    glob, stored, path
+):
+    write_policy(f'version = 1\n{RULE}paths = ["{glob}"]\n')
+    rule = shared_policy().protected[0]
+    assert rule.paths == (stored,)
+    assert matches_any(rule.patterns, path)
+
+
+@pytest.mark.parametrize("glob", [".", "./", "//", ""])
+def test_shared_policy_raises_when_glob_is_empty_after_normalisation(glob):
+    write_policy(f'version = 1\n{RULE}paths = ["{glob}"]\n')
+    with pytest.raises(AgentGatePolicyError, match="paths"):
+        shared_policy()
 
 
 def test_shared_policy_raises_when_gate_dir_is_a_file():
