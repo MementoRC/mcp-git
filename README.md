@@ -330,7 +330,7 @@ Files live in `~/.config/agent-gate/` (override with `MCP_GIT_AGENT_GATE_DIR`):
 
 | File | Written by | mcp-git |
 |------|-----------|---------|
-| `policy.toml` | the **owner, by hand** | reads only (mtime reload); never writes it |
+| `policy.toml` | the **owner, by hand** | reads only (reload keyed by inode, mtime and size); never writes it |
 | `detected.toml` | **mcp-git only**, atomically (temp file + `os.replace`, file 0600, dir 0700) | add-only: repos found by the active-ruleset auto-detect, each with `detected_at` (UTC) |
 
 ```toml
@@ -357,6 +357,8 @@ paths = [".github/workflows/**", "CODEOWNERS", "**/secrets/*.yml"]
 **Gate lock**: while rules apply, every gated tool holds a repository lock across its check, the operation and any post-check. The lock is an in-process re-entrant lock per repository plus `flock` on `<git-common-dir>/mcp-git-gate.lock`, which all worktrees and mcp-git processes share. A wait longer than 30s refuses with `GATE_LOCK_TIMEOUT`, and an unusable lock file refuses with `GATE_LOCK_UNAVAILABLE`. Inside the lock `git_rebase` re-checks that `branch` (or HEAD) still points at the checked SHA, and `git_merge` re-checks HEAD. If either has moved, the tool refuses. The lock file is never deleted. Plain `git` processes run outside mcp-git take no lock and are not stopped by it.
 
 **HEAD-moving tools** get the same check: `git_reset` (with a target), `git_checkout`, `git_create_branch` (checking out a start point), `git_branch_update` and `git_worktree_add` (any start point; the paths differing from HEAD count too). The target is resolved to a SHA once and that SHA is what runs (option-like refs are rejected). The incoming commits are `<target> --not HEAD <reviewed tips>`, where the reviewed tips are GitHub's `development`/`main` (read via ls-remote; local refs are never trusted). A protected path is exempt only when its entry in the target equals the entry in a reviewed tip (content, not commit name); a failed lookup exempts nothing. `git_submodule_update` is not gated: it moves only the submodule's own checkout, never the superproject's HEAD, a branch or its index; a changed gitlink reaches the superproject only through `git_add`/`git_commit`, which check it.
+
+**Strict reader**: each `[[protected]]` rule needs a non-empty `paths` list; `version` must be the integer `1` (`1.0`, `true` and `"1"` are refused); a glob that is absolute (leading `/`), starts with `~` or has a `..` segment is refused at load. A gate path that exists but is not a directory (`NotADirectoryError`) refuses like an unreadable file instead of counting as missing. `policy.toml` and `detected.toml` are re-read when the inode changes as well as the mtime or size, so an atomic replace with identical size and mtime is still picked up.
 
 **Globs** are gitignore-style, repo-relative POSIX paths, anchored at the repo root: `*`, `?` and `[...]` never cross `/`; `**` as a whole segment matches any number of directories (`a/**/b`, `**/x`, `a/**`); a pattern matching a directory covers everything beneath it; `!` negation is rejected. Use `**/name` to match at any depth.
 
