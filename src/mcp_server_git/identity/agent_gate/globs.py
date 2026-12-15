@@ -13,7 +13,13 @@
 
 import re
 
-__all__ = ["check_policy_glob", "compile_glob", "matches_any", "normalize_repo_path"]
+__all__ = [
+    "check_policy_glob",
+    "compile_glob",
+    "matches_any",
+    "normalize_policy_glob",
+    "normalize_repo_path",
+]
 
 
 def _class_regex(segment: str, start: int) -> tuple[str, int] | None:
@@ -50,6 +56,21 @@ def check_policy_glob(pattern: str) -> None:
         raise ValueError(f"absolute or home-relative glob {pattern!r}")
     if ".." in stripped.split("/"):
         raise ValueError(f"'..' segment in glob {pattern!r}")
+
+
+def normalize_policy_glob(pattern: str) -> str:
+    """Validated policy glob with ``.`` and empty segments dropped.
+
+    ``ValueError`` when rejected by :func:`check_policy_glob` (checked before
+    normalising, so a leading ``/`` is never normalised away) or when nothing
+    is left (``.``, ``./``, ``//``, ``""``). A trailing ``/`` carries no meaning
+    (a matched directory already covers its contents) and is dropped.
+    """
+    check_policy_glob(pattern)
+    segments = [s for s in pattern.strip().split("/") if s not in ("", ".")]
+    if not segments:
+        raise ValueError(f"empty glob {pattern!r}")
+    return "/".join(segments)
 
 
 def compile_glob(pattern: str) -> re.Pattern[str]:
