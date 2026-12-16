@@ -10,6 +10,7 @@ from ._add_report import describe_add_result, staged_status
 from ._gate_early import add_paths
 from ._head_move_gate import gated_head_move
 from ._lock_retry import READ_ONLY_ENV
+from ._operand_guard import option_like
 from ._protected_paths import gated_call
 from .error_text import clean_git_error_text
 
@@ -59,6 +60,8 @@ def git_add(
     invalid = _validate_add_options(files, update_only, patterns)
     if invalid:
         return invalid
+    if any(option_like(path) for path in [*(files or []), *(patterns or [])]):
+        return fail("❌ Option-like or control-character path is refused")
     return gated_call(
         repo,
         lambda: add_paths(repo, files, update_only, patterns, force),
@@ -297,6 +300,8 @@ def git_reset(
     files: list[str] | None = None,
 ) -> str:
     """Reset repository with advanced options (--soft, --mixed, --hard)"""
+    if any(option_like(value) for value in [target or "", *(files or [])]):
+        return fail("❌ Option-like or control-character operand is refused")
     try:
         invalid_mode = _invalid_reset_mode_message(mode)
         if invalid_mode:

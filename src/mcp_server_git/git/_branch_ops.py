@@ -9,7 +9,7 @@ from ..utils.tool_failure import fail
 from ._head_move_gate import gated_head_move
 from ._ignored_guard import ignored_overwrite_failure
 from ._lock_retry import run_index_op
-from ._operand_guard import option_like
+from ._operand_guard import option_like, refuse_option_like
 from ._pinned_checkout import head_state, verify_checkout
 from .error_text import clean_git_error_text
 
@@ -237,7 +237,8 @@ def _resolve_branch_type(
 
 def _get_contains_set(repo: Repo, contains: str) -> set[str]:
     """Return set of branch names (stripped) that contain the given commit-ish."""
-    raw = repo.git.branch("--contains", contains)
+    refuse_option_like("contains", contains)
+    raw = repo.git.branch(f"--contains={contains}")
     names = set()
     for line in raw.splitlines():
         name = line.lstrip("* ").strip()

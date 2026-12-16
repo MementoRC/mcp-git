@@ -526,6 +526,8 @@ def git_blame(
     line_end: int | None = None,
 ) -> str:
     """Show blame information for a file"""
+    if option_like(file_path):
+        return fail("❌ Option-like or control-character file_path is refused")
     try:
         args = [file_path]
         if line_start and line_end:
@@ -630,6 +632,8 @@ def git_reflog(
         entry may belong to another ref, making derivation unreliable. old_sha
         is therefore omitted entirely when all=True.
     """
+    if option_like(ref):
+        return fail("❌ Option-like or control-character ref is refused")
     try:
         raw_output = repo.git.reflog(*_reflog_args(ref, max_count, all))
 

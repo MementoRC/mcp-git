@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
+from ._operand_guard import option_like
 from ._ref_validation import validate_ref
 from .error_text import clean_git_error_text
 
@@ -37,6 +38,8 @@ def git_bundle_create(
     overwrite: bool = False,
 ) -> str:
     """Create a bundle file containing *refs* (default: ``--all``)."""
+    if option_like(output_path):
+        return fail("❌ Option-like or control-character output_path is refused")
     out = Path(output_path)
     if out.is_dir():
         return fail(f"❌ output_path is a directory: {output_path}")
@@ -66,6 +69,8 @@ def git_bundle_create(
 
 def git_bundle_verify(repo: Repo, bundle_path: str) -> str:
     """Verify a bundle is valid and applicable to this repository."""
+    if option_like(bundle_path):
+        return fail("❌ Option-like or control-character bundle_path is refused")
     if not Path(bundle_path).is_file():
         return fail(f"❌ Bundle not found: {bundle_path}")
     try:

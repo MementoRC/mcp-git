@@ -6,10 +6,17 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from mcp_server_git.git._branch_ops import git_checkout, git_create_branch
-from mcp_server_git.git._commit_ops import git_log, git_show
+from mcp_server_git.git._branch_ops import (
+    git_branch_list,
+    git_checkout,
+    git_create_branch,
+)
+from mcp_server_git.git._bundle_ops import git_bundle_create, git_bundle_verify
+from mcp_server_git.git._commit_ops import git_blame, git_log, git_reflog, git_show
+from mcp_server_git.git._config_ops import git_config_get, git_config_set
 from mcp_server_git.git._diff_ops import git_diff
 from mcp_server_git.git._operand_guard import OperandRefused, refuse_option_like
+from mcp_server_git.git._push_ops import git_push
 from mcp_server_git.git._remote_ops import (
     git_clone,
     git_fetch,
@@ -21,10 +28,16 @@ from mcp_server_git.git._remote_ops import (
     git_remote_set_url,
 )
 from mcp_server_git.git._remote_url import effective_remote_urls
+from mcp_server_git.git._staging_ops import git_add, git_reset
+from mcp_server_git.git._submodule_ops import git_submodule_add, git_submodule_update
 from mcp_server_git.git._tag_ops import git_tag_create
 from mcp_server_git.git._transport_auth import remote_transport_auth
 from mcp_server_git.git.models import GitFetch, GitPull, GitRemoteAdd, GitRemoteRemove
-from mcp_server_git.git.operations_extended import git_worktree_add
+from mcp_server_git.git.operations_extended import (
+    git_restore,
+    git_worktree_add,
+    git_worktree_remove,
+)
 from mcp_server_git.utils.git_import import Repo
 
 
@@ -257,3 +270,79 @@ def test_git_worktree_add_refuses_option_like_operands_when_repo_clean(pair, tmp
     assert "Invalid" in str(
         git_worktree_add(repo, str(tmp_path / "wt"), commit_ish="--x")
     )
+    assert "Invalid" in str(git_worktree_remove(repo, "--force"))
+
+
+def test_git_submodule_add_and_update_refuse_option_like_operands_when_repo_clean(pair):
+    repo, marker = pair
+    bad = f"--upload-pack=touch {marker}"
+    url = "https://example.com/r.git"
+    for result in (
+        git_submodule_add(repo, bad, "sub"),
+        git_submodule_add(repo, url, f"-c core.sshCommand=touch {marker}"),
+        git_submodule_add(repo, url, "sub", branch=bad),
+        git_submodule_update(repo, paths=[bad]),
+    ):
+        assert "✅" not in str(result)
+    assert "refused" in str(git_submodule_add(repo, url, "-x"))
+    assert "refused" in str(git_submodule_update(repo, paths=["-x"]))
+    assert not marker.exists()
+
+
+def test_git_config_refuses_option_like_key_when_repo_clean(pair):
+    repo, marker = pair
+    bad = f"--file={marker}"
+    assert "Invalid config key" in str(git_config_set(repo, bad, "v"))
+    assert "Invalid config key" in str(git_config_get(repo, "-c"))
+    assert not marker.exists()
+
+
+def test_git_config_set_stores_value_literally_when_value_is_option_like(pair):
+    repo, marker = pair
+    for value in ("--add", "--global", f"-c core.sshCommand=touch {marker}"):
+        assert "Config set" in git_config_set(repo, "test.val", value)
+        assert repo.git.config("--local", "--get-all", "test.val") == value
+    assert not marker.exists()
+
+
+def test_git_branch_list_refuses_option_like_contains_when_repo_clean(pair):
+    repo, marker = pair
+    assert "refused" in str(git_branch_list(repo, contains=f"--output={marker}"))
+    assert "refused" in str(git_branch_list(repo, contains="-x"))
+    assert "trunk" in git_branch_list(repo, contains="HEAD")
+    assert not marker.exists()
+
+
+def test_git_blame_and_reflog_refuse_option_like_operands_when_repo_clean(pair):
+    repo, marker = pair
+    assert "refused" in str(git_blame(repo, f"--output={marker}"))
+    assert "refused" in str(git_reflog(repo, ref=f"--output={marker}"))
+    assert "Blame for a.txt" in git_blame(repo, "a.txt")
+    assert not marker.exists()
+
+
+def test_staging_ops_refuse_option_like_paths_when_repo_clean(pair):
+    repo, marker = pair
+    bad = f"--upload-pack=touch {marker}"
+    assert "refused" in str(git_add(repo, files=[bad]))
+    assert "refused" in str(git_add(repo, patterns=["-A"]))
+    assert "refused" in str(git_reset(repo, files=["-x"]))
+    assert "refused" in str(git_reset(repo, target=bad))
+    assert "refused" in str(git_restore(repo, [bad]))
+    assert not marker.exists()
+
+
+def test_git_bundle_refuses_option_like_paths_when_repo_clean(pair):
+    repo, marker = pair
+    assert "refused" in str(git_bundle_create(repo, f"--output={marker}"))
+    assert "refused" in str(git_bundle_verify(repo, f"--output={marker}"))
+    assert not marker.exists()
+
+
+def test_git_push_refuses_option_like_operands_when_repo_has_remote(pair):
+    repo, marker = pair
+    bad = f"--receive-pack=touch {marker}"
+    assert "refused" in str(git_push(repo, remote=bad))
+    assert "refused" in str(git_push(repo, branch=bad))
+    assert "refused" in str(git_push(repo, refspec=bad))
+    assert not marker.exists()

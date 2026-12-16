@@ -57,6 +57,8 @@ def git_restore(
     """Restore working tree files or unstage files."""
     if not files:
         return fail("❌ No files specified to restore")
+    if any(option_like(path) for path in files):
+        return fail("❌ Option-like or control-character path is refused")
 
     if source:
         error = _validate_ref(source, "source")
