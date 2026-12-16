@@ -20,6 +20,7 @@ from ._commit_snapshot import snapshot_commit
 from ._gpg import resolve_gpg_key
 from ._lock_retry import READ_ONLY_ENV
 from ._no_verify_guard import no_verify_refusal
+from ._operand_guard import option_like
 from .error_text import clean_git_error_text
 from .hook_env import (
     hook_path_env,
@@ -440,6 +441,9 @@ def git_log(
             "❌ Specify only one of search_content (-S) or search_content_regex (-G)"
         )
 
+    if branch and option_like(branch):
+        return fail("❌ Option-like or control-character branch is refused")
+
     try:
         args: list[str] = []
         if branch:
@@ -477,6 +481,8 @@ def git_show(
     show_signature: bool = False,
 ) -> str:
     """Show commit details with diff and size limiting options"""
+    if option_like(revision):
+        return fail("❌ Option-like or control-character revision is refused")
     sig_args = ["--show-signature"] if show_signature else []
     try:
         if stat_only:

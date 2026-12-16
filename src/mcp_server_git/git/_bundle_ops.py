@@ -20,7 +20,9 @@ _ALLOWED_OPTIONS = {"--all", "--branches", "--tags", "--remotes"}
 def _invalid_ref_error(refs: list[str]) -> str | None:
     """Failure for the first ref that is an unknown option or has bad characters."""
     for ref in refs:
-        if ref.startswith("-") and ref not in _ALLOWED_OPTIONS:
+        if ref in _ALLOWED_OPTIONS:
+            continue
+        if ref.startswith("-"):
             return fail(f"❌ Invalid ref in refs: '{ref}'")
         error = validate_ref(ref, "refs")
         if error:

@@ -15,6 +15,7 @@ from ..identity.policy import is_strict
 from ..identity.refusal import IDENTITY_UNAVAILABLE, NO_AGENT_IDENTITY, IdentityRefused
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.git_import import git as _gitpython
+from ._operand_guard import refuse_option_like
 
 __all__ = [
     "RemoteKind",
@@ -86,15 +87,22 @@ def effective_remote_urls(
     contacting it) otherwise. *repo* ``None`` expands against global config only
     (a clone has no repository yet).
     """
+    refuse_option_like("remote", remote)
     runner = repo.git if repo is not None else _gitpython.Git()
     flags = ["--push"] if push else []
     configured = (
-        _probe(lambda: runner.remote("get-url", "--all", *flags, remote))
+        _probe(
+            lambda: runner.remote(
+                "get-url", "--all", *flags, "--end-of-options", remote
+            )
+        )
         if repo is not None
         else []
     )
     return (
-        configured or _probe(lambda: runner.ls_remote("--get-url", remote)) or [remote]
+        configured
+        or _probe(lambda: runner.ls_remote("--get-url", "--end-of-options", remote))
+        or [remote]
     )
 
 
