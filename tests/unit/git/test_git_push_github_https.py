@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from git.exc import GitCommandError
 
+from mcp_server_git.git._git_exe import git_executable
 from mcp_server_git.git.operations import git_push
 from mcp_server_git.identity.credential_wire import ENV_NONCE, ENV_SOCKET
 
@@ -155,7 +156,7 @@ def test_git_push_returns_system_git_success_when_no_token_available(
         " (dry-run; no remote state modified)\n🔐 Used system git authentication"
     )
     assert run.call_args.args[0] == [
-        "git",
+        git_executable(),  # absolute, never a PATH lookup (#388)
         "push",
         "--set-upstream",
         "origin",

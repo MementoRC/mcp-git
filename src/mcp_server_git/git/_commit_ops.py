@@ -26,6 +26,7 @@ from .hook_env import (
     hook_path_prefixes,
     is_missing_tool_failure,
     missing_tool_failure,
+    missing_tool_output,
 )
 
 logger = logging.getLogger(__name__)
@@ -183,7 +184,13 @@ def _commit_failure_hint(stderr: str, no_verify: bool) -> str:
 
 
 def _hook_prefixes(repo: Repo) -> list[str]:
-    """PATH prefixes for hooks, also looking in the main worktree (#388)."""
+    """PATH prefixes for hooks, also looking in the main worktree (#388).
+
+    The common dir's parent is the main worktree only for a standard ``.git``
+    dir; a separate git dir (``--separate-git-dir``, bare repo, submodule
+    ``.git/modules/x``) has no derivable main worktree, so the fallback is
+    skipped rather than guessed.
+    """
     main_root = None
     common = Path(repo.common_dir)
     if common.name == ".git":
@@ -199,9 +206,10 @@ def _commit_failure(
     if (
         not no_verify
         and not _SIGNING_FAILURE.search(output)
-        and is_missing_tool_failure(result.returncode, output)
+        and is_missing_tool_failure(output)
     ):
-        return missing_tool_failure(result.stderr, prefixes)
+        detail = missing_tool_output(result.stderr, result.stdout)
+        return missing_tool_failure(detail, prefixes)
     hint = _commit_failure_hint(result.stderr, no_verify)
     return fail(f"❌ Commit failed: {result.stderr}{hint}")
 

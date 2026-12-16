@@ -6,11 +6,14 @@ only already-installed env directories are used.
 """
 
 import os
-import re
 from collections.abc import Iterable
 from pathlib import Path
 
-from ..utils.tool_failure import ToolFailure, fail
+from .hook_failure import (
+    is_missing_tool_failure,
+    missing_tool_failure,
+    missing_tool_output,
+)
 
 __all__ = [
     "HOOK_PATH_ENV",
@@ -19,29 +22,27 @@ __all__ = [
     "hook_path_env",
     "hook_path_prefixes",
     "is_missing_tool_failure",
+    "main_worktree_root",
     "missing_tool_failure",
+    "missing_tool_output",
     "repo_hook_prefixes",
 ]
 
 HOOK_PATH_ENV = "MCP_GIT_HOOK_PATH"
 HOOK_PIXI_ENV = "MCP_GIT_HOOK_PIXI_ENV"
 _PIXI_ORDER = ("default", "dev", "quality")
-
-_MISSING_TOOL = re.compile(
-    r"did you forget to activate|command not found|: not found\b"
-    r"|cannot exec .*no such file or directory",
-    re.IGNORECASE,
-)
+_PYPROJECT_READ_LIMIT = 256 * 1024  # bytes; ``[tool.pixi`` sits near the top
 
 
 def _is_pixi_managed(root: Path) -> bool:
     if (root / "pixi.toml").is_file():
         return True
-    pyproject = root / "pyproject.toml"
     try:
-        return "[tool.pixi" in pyproject.read_text(encoding="utf-8", errors="ignore")
+        with (root / "pyproject.toml").open("rb") as handle:
+            head = handle.read(_PYPROJECT_READ_LIMIT)
     except OSError:
         return False
+    return b"[tool.pixi" in head
 
 
 def _env_names(envs: Path) -> list[str]:
@@ -92,15 +93,15 @@ def hook_path_prefixes(
     root = Path(repo_root)
     roots = _roots(root, Path(main_root) if main_root else None)
     prefixes = _user_entries()
+    # Linked worktree first, then the main worktree: its envs add to, rather
+    # than replace, whatever the linked one has installed.
     for candidate in roots:
-        if _is_pixi_managed(candidate) and (pixi := _pixi_bins(candidate)):
-            prefixes.extend(str(p) for p in pixi)
-            break
+        if _is_pixi_managed(candidate):
+            prefixes.extend(str(p) for p in _pixi_bins(candidate))
     for candidate in roots:
         venv_bin = candidate / ".venv" / "bin"
         if venv_bin.is_dir():
             prefixes.append(str(venv_bin))
-            break
     try:
         home = Path.home()
     except RuntimeError:
@@ -120,12 +121,13 @@ def hook_env(
 
 def main_worktree_root(root: str | Path) -> Path | None:
     """Main worktree root when *root* is a linked worktree (``.git`` is a file)."""
-    dot_git = Path(root) / ".git"
+    base = Path(os.path.abspath(root))
     try:
-        first = dot_git.read_text(encoding="utf-8").splitlines()[0]
+        first = (base / ".git").read_text(encoding="utf-8").splitlines()[0]
     except (OSError, IndexError, UnicodeDecodeError):
         return None
-    gitdir = Path(first.removeprefix("gitdir:").strip())
+    # A relative gitdir is relative to the worktree dir, not the process cwd.
+    gitdir = Path(os.path.normpath(base / first.removeprefix("gitdir:").strip()))
     # <main>/.git/worktrees/<name>
     if len(gitdir.parents) > 2 and gitdir.parent.name == "worktrees":
         common = gitdir.parent.parent
@@ -138,18 +140,6 @@ def repo_hook_prefixes(working_dir: str | Path) -> list[str]:
     return hook_path_prefixes(working_dir, main_worktree_root(working_dir))
 
 
-def missing_tool_failure(output: str, prefixes: list[str]) -> ToolFailure:
-    """``HOOK_ENV_MISSING_TOOL`` failure naming the PATH prefixes that were tried."""
-    tried = ", ".join(prefixes) if prefixes else "(none found)"
-    return fail(
-        "❌ HOOK_ENV_MISSING_TOOL: a git hook could not find a tool it needs "
-        f"(not rejected by the hook's checks).\n{output}\n"
-        f"PATH prefixes tried: {tried}\n"
-        "🪝 Set MCP_GIT_HOOK_PATH (os.pathsep-separated absolute dirs) or "
-        "MCP_GIT_HOOK_PIXI_ENV for the server"
-    )
-
-
 def hook_path_env(prefixes: list[str], path: str | None = None) -> dict[str, str]:
     """``{"PATH": ...}`` with *prefixes* in front of *path* (default: the current
     PATH); ``{}`` if there are no prefixes."""
@@ -158,8 +148,3 @@ def hook_path_env(prefixes: list[str], path: str | None = None) -> dict[str, str
     original = os.environ.get("PATH", "") if path is None else path
     entries = [*prefixes, *(p for p in original.split(os.pathsep) if p)]
     return {"PATH": os.pathsep.join(_dedupe(entries))}
-
-
-def is_missing_tool_failure(returncode: int, output: str) -> bool:
-    """True when a failed hook run looks like a missing tool, not a rejection."""
-    return returncode == 127 or bool(_MISSING_TOOL.search(output))
