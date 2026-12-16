@@ -19,6 +19,11 @@ from ._push_auth import (
 from ._push_guard import refuse_protected_push
 from ._transport_auth import push_transport_auth
 from .error_text import clean_git_error_text
+from .hook_env import (
+    is_missing_tool_failure,
+    missing_tool_failure,
+    repo_hook_prefixes,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -249,6 +254,16 @@ def _success_message(
     return success_msg
 
 
+def _hook_missing_tool(
+    repo: Repo, error_text: str, status: int | str | None
+) -> str | None:
+    """HOOK_ENV_MISSING_TOOL failure when a pre-push hook lacks a tool (#388)."""
+    code = status if isinstance(status, int) else 0
+    if not is_missing_tool_failure(code, error_text):
+        return None
+    return missing_tool_failure(error_text, repo_hook_prefixes(repo.working_dir))
+
+
 def _system_git_failure(error_output: str, force: bool, force_with_lease: bool) -> str:
     """Render a failed system-git push."""
     if "Authentication failed" in error_output or _HTTP_401.search(error_output):
@@ -284,7 +299,7 @@ def _push_with_system_git(
             capture_output=True,
             text=True,
             timeout=PUSH_OPERATION_TIMEOUT,
-            env=git_env(cmd),
+            env=git_env(cmd, cwd=repo.working_dir),
         )
 
         logger.debug(f"🔍 DEBUG: System git return code: {result.returncode}")
@@ -294,6 +309,8 @@ def _push_with_system_git(
         if result.returncode == 0:
             return success_msg + "\n🔐 Used system git authentication"
         error_output = result.stderr.strip()
+        if missing := _hook_missing_tool(repo, error_output, result.returncode):
+            return missing
         failure = _system_git_failure(error_output, force, force_with_lease)
         return _with_hint(failure, error_output, url, repo)
     except subprocess.TimeoutExpired:
@@ -319,6 +336,8 @@ def _push_regular(
         return success_msg
     except GitCommandError as e:
         error_text = clean_git_error_text(e.stderr, "stderr")
+        if missing := _hook_missing_tool(repo, error_text, e.status):
+            return missing
         if "non-fast-forward" in error_text:
             return _push_rejected_message(force, force_with_lease)
         failure = fail(f"❌ Push failed (exit {e.status}): {error_text}")
@@ -339,6 +358,21 @@ def _outer_git_error(
     if "non-fast-forward" in error_text:
         return _push_rejected_message(force, force_with_lease)
     return fail(f"❌ Push failed (exit {status}): {error_text}")
+
+
+def _outer_failure(
+    repo: Repo,
+    error_text: str,
+    status: int | str | None,
+    url: str,
+    force: bool,
+    force_with_lease: bool,
+) -> str:
+    """Failure for a GitCommandError that escaped the inner push paths."""
+    if missing := _hook_missing_tool(repo, error_text, status):
+        return missing
+    failure = _outer_git_error(error_text, status, force, force_with_lease)
+    return _with_hint(failure, error_text, url, repo)
 
 
 def _active_branch(repo: Repo) -> str | None:
@@ -469,8 +503,7 @@ def git_push(
 
     except GitCommandError as e:
         error_text = clean_git_error_text(e.stderr, "stderr")
-        failure = _outer_git_error(error_text, e.status, force, force_with_lease)
-        return _with_hint(failure, error_text, url, repo)
+        return _outer_failure(repo, error_text, e.status, url, force, force_with_lease)
     except IdentityRefused as refusal:
         return refusal.as_failure()
     except Exception as e:
