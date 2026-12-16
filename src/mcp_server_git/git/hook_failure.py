@@ -5,6 +5,7 @@ here: ``git commit`` returns 1 for a failed hook and a 127 from git is not a
 hook signal.
 """
 
+import os
 import re
 
 from ..utils.tool_failure import ToolFailure, fail
@@ -14,6 +15,8 @@ __all__ = [
     "missing_tool_failure",
     "missing_tool_output",
 ]
+
+_PATH_DISPLAY_LIMIT = 2000
 
 _MISSING_TOOL = re.compile(
     r"did you forget to activate"
@@ -43,13 +46,26 @@ def missing_tool_output(stderr: str, stdout: str = "") -> str:
     return "\n".join([text, *extra]) if extra else text
 
 
+def _effective_path(prefixes: list[str]) -> str:
+    """The PATH the hooks ran with: *prefixes* in front of the current PATH,
+    de-duplicated and capped at ``_PATH_DISPLAY_LIMIT`` characters."""
+    original = os.environ.get("PATH", "")
+    entries = [*prefixes, *(p for p in original.split(os.pathsep) if p)]
+    path = os.pathsep.join(dict.fromkeys(entries)) or "(empty)"
+    if len(path) > _PATH_DISPLAY_LIMIT:
+        return path[:_PATH_DISPLAY_LIMIT] + "..."
+    return path
+
+
 def missing_tool_failure(output: str, prefixes: list[str]) -> ToolFailure:
-    """``HOOK_ENV_MISSING_TOOL`` failure naming the PATH prefixes that were tried."""
+    """``HOOK_ENV_MISSING_TOOL`` failure naming the PATH prefixes that were tried
+    and the full effective PATH the hooks ran with."""
     tried = ", ".join(prefixes) if prefixes else "(none found)"
     return fail(
         "❌ HOOK_ENV_MISSING_TOOL: a git hook could not find a tool it needs "
         f"(not rejected by the hook's checks).\n{output}\n"
         f"PATH prefixes tried: {tried}\n"
+        f"Effective PATH: {_effective_path(prefixes)}\n"
         "🪝 Set MCP_GIT_HOOK_PATH (os.pathsep-separated absolute dirs) or "
         "MCP_GIT_HOOK_PIXI_ENV for the server"
     )
