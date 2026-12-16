@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from ..identity.env_policy import build_child_env
 from ..identity.ssh_signing import ssh_signing_format
+from ._git_exe import pin_git_argv
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +74,7 @@ def run_commit_process(
     """
     timeout = commit_timeout_seconds()
     proc = subprocess.Popen(
-        cmd,
+        pin_git_argv(cmd),  # extra_env may prefix PATH with repo dirs (#388)
         cwd=cwd,
         env=build_child_env(
             signing=ssh_signing_format(cwd),

@@ -26,6 +26,8 @@ from ..identity.env_policy import SIGNING_SUBCOMMANDS, build_child_env
 from ..identity.policy import is_strict
 from ..identity.ssh_signing import ssh_signing_format
 from ..utils.git_import import git as _gitpython
+from ._git_exe import pin_git_argv
+from .hook_env import hook_path_env, repo_hook_prefixes
 
 logger = logging.getLogger(__name__)
 
@@ -157,6 +159,9 @@ def git_env(
     env = build_child_env(
         base, signing=_keeps_ssh_socket(sub, command, cwd), extra=extra
     )
+    if sub == "push":  # pre-push hooks need the repo's tool PATH (#388)
+        root, _ = _global_options(command, cwd)
+        env.update(hook_path_env(repo_hook_prefixes(root), env.get("PATH", "")))
     if sub not in NETWORK_SUBCOMMANDS:
         return env
     strict = is_strict()
@@ -178,7 +183,9 @@ def install_git_env_hook() -> None:
         command: Any, *args: Any, env: Mapping[str, str] | None = None, **kw: Any
     ):
         child_env = git_env(command, env, cwd=kw.get("cwd"))
-        return original(command, *args, env=child_env, **kw)
+        # The child env may carry a repo-controlled PATH prefix (#388): never
+        # let it pick the git binary.
+        return original(pin_git_argv(command), *args, env=child_env, **kw)
 
     setattr(popen, _HOOK_MARK, True)
     cmd.safer_popen = popen

@@ -152,11 +152,16 @@ def test_git_commit_returns_failure_when_unexpected_error_raised():
         ),
     ],
 )
-def test_git_commit_builds_expected_argv_when_flags_vary(kwargs, expected):
+def test_git_commit_builds_expected_argv_when_flags_vary(
+    kwargs, expected, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("HOME", str(tmp_path))  # no host ~/.pixi/bin or ~/.local/bin
     with (
         patch(_RUN, return_value=CommitProcessResult(0, "", "")) as run,
         patch(_SUBPROCESS, return_value=_rev_parse()),
         patch(_SECURITY, return_value="✅ secure"),
     ):
         git_commit(_repo(), "msg", gpg_key_id="KEY1", **kwargs)
-    assert run.call_args[0] == (expected, "/tmp/test_repo", None)
+    argv, cwd, extra_env = run.call_args[0]
+    assert (argv, cwd) == (expected, "/tmp/test_repo")
+    assert set(extra_env or {}) <= {"PATH"}  # hook PATH prefixes only (#388)

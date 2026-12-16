@@ -3,6 +3,7 @@
 import logging
 import re
 import subprocess
+from pathlib import Path
 
 from ..identity import IdentityError, RepoIdentity, identity_for_repo
 from ..identity.env_policy import build_child_env
@@ -10,12 +11,23 @@ from ..identity.ssh_signing import ssh_signing_format
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
 from ._commit_options import commit_option_args
-from ._commit_runner import CommitTimeoutError, run_commit_process
+from ._commit_runner import (
+    CommitProcessResult,
+    CommitTimeoutError,
+    run_commit_process,
+)
 from ._commit_snapshot import snapshot_commit
 from ._gpg import resolve_gpg_key
 from ._lock_retry import READ_ONLY_ENV
 from ._no_verify_guard import no_verify_refusal
 from .error_text import clean_git_error_text
+from .hook_env import (
+    hook_path_env,
+    hook_path_prefixes,
+    is_missing_tool_failure,
+    missing_tool_failure,
+    missing_tool_output,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -171,6 +183,37 @@ def _commit_failure_hint(stderr: str, no_verify: bool) -> str:
     return ""
 
 
+def _hook_prefixes(repo: Repo) -> list[str]:
+    """PATH prefixes for hooks, also looking in the main worktree (#388).
+
+    The common dir's parent is the main worktree only for a standard ``.git``
+    dir; a separate git dir (``--separate-git-dir``, bare repo, submodule
+    ``.git/modules/x``) has no derivable main worktree, so the fallback is
+    skipped rather than guessed.
+    """
+    main_root = None
+    common = Path(repo.common_dir)
+    if common.name == ".git":
+        main_root = common.parent
+    return hook_path_prefixes(repo.working_dir, main_root)
+
+
+def _commit_failure(
+    result: CommitProcessResult, no_verify: bool, prefixes: list[str]
+) -> str:
+    """Failure message: missing hook tool, else signing/hook hint."""
+    output = f"{result.stderr}\n{result.stdout}"
+    if (
+        not no_verify
+        and not _SIGNING_FAILURE.search(output)
+        and is_missing_tool_failure(output)
+    ):
+        detail = missing_tool_output(result.stderr, result.stdout)
+        return missing_tool_failure(detail, prefixes)
+    hint = _commit_failure_hint(result.stderr, no_verify)
+    return fail(f"❌ Commit failed: {result.stderr}{hint}")
+
+
 _REQUIRED_IDENTITY_FIELDS = ("gpg_key", "author_name", "author_email")
 
 
@@ -228,7 +271,12 @@ def _git_commit_once(
         cmd = _build_commit_cmd(
             option_args, amend, allow_empty, force_key_id, no_verify
         )
-        extra_env = {**(identity.commit_env() if identity else {}), **(index_env or {})}
+        prefixes = _hook_prefixes(repo)
+        extra_env = {
+            **(identity.commit_env() if identity else {}),
+            **(index_env or {}),
+            **hook_path_env(prefixes),
+        }
         try:
             result = run_commit_process(cmd, repo.working_dir, extra_env or None)
         except CommitTimeoutError as timeout_err:
@@ -238,8 +286,7 @@ def _git_commit_once(
                 "(a GPG pinentry or hook may be blocking)"
             )
         if result.returncode != 0:
-            hint = _commit_failure_hint(result.stderr, no_verify)
-            return fail(f"❌ Commit failed: {result.stderr}{hint}")
+            return _commit_failure(result, no_verify, prefixes)
         return _commit_success_message(
             repo,
             amend,
