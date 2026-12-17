@@ -5,7 +5,6 @@ from pathlib import Path
 from ..identity.refusal import IdentityRefused
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
-from ._operand_guard import OperandRefused, refuse_option_like
 from ._protected_paths import check_pull
 from ._push_ops import git_push
 from ._transport_auth import (
@@ -37,8 +36,6 @@ def git_pull(
 ) -> str:
     """Pull changes from remote repository (``ff_only`` = ``--ff-only``)"""
     try:
-        refuse_option_like("remote", remote)
-        refuse_option_like("branch", branch)
         warnings = check_pull(repo)
         # Get current branch if not specified
         if not branch:
@@ -50,14 +47,12 @@ def git_pull(
         # Perform pull
         flags = ["--ff-only"] if ff_only else []
         with transport_env(remote_transport_auth(repo, remote)) as extra:
-            result = repo.git.pull(*flags, "--end-of-options", remote, branch, **extra)
+            result = repo.git.pull(*flags, remote, branch, **extra)
 
         return "\n".join(
             [f"✅ Successfully pulled from {remote}/{branch}\n{result}", *warnings]
         )
 
-    except OperandRefused as refused:
-        return fail(f"❌ {refused}")
     except IdentityRefused as refusal:
         return refusal.as_failure()
     except GitCommandError as e:
@@ -92,12 +87,8 @@ def git_remote_list(repo: Repo, verbose: bool = False) -> str:
 def git_remote_add(repo: Repo, name: str, url: str) -> str:
     """Add a new remote repository"""
     try:
-        refuse_option_like("name", name)
-        refuse_option_like("url", url)
-        repo.git.remote("add", "--end-of-options", name, url)
+        repo.git.remote("add", name, url)
         return f"✅ Successfully added remote '{name}' -> {url}"
-    except OperandRefused as refused:
-        return fail(f"❌ {refused}")
     except GitCommandError as e:
         return fail(f"❌ Remote add failed: {clean_git_error_text(e.stderr, 'stderr')}")
     except Exception as e:
@@ -107,11 +98,8 @@ def git_remote_add(repo: Repo, name: str, url: str) -> str:
 def git_remote_remove(repo: Repo, name: str) -> str:
     """Remove a remote repository"""
     try:
-        refuse_option_like("name", name)
-        repo.git.remote("remove", "--end-of-options", name)
+        repo.git.remote("remove", name)
         return f"✅ Successfully removed remote '{name}'"
-    except OperandRefused as refused:
-        return fail(f"❌ {refused}")
     except GitCommandError as e:
         return fail(
             f"❌ Remote remove failed: {clean_git_error_text(e.stderr, 'stderr')}"
@@ -123,12 +111,8 @@ def git_remote_remove(repo: Repo, name: str) -> str:
 def git_remote_rename(repo: Repo, old_name: str, new_name: str) -> str:
     """Rename a remote repository"""
     try:
-        refuse_option_like("old_name", old_name)
-        refuse_option_like("new_name", new_name)
-        repo.git.remote("rename", "--end-of-options", old_name, new_name)
+        repo.git.remote("rename", old_name, new_name)
         return f"✅ Successfully renamed remote '{old_name}' to '{new_name}'"
-    except OperandRefused as refused:
-        return fail(f"❌ {refused}")
     except GitCommandError as e:
         return fail(
             f"❌ Remote rename failed: {clean_git_error_text(e.stderr, 'stderr')}"
@@ -140,12 +124,8 @@ def git_remote_rename(repo: Repo, old_name: str, new_name: str) -> str:
 def git_remote_set_url(repo: Repo, name: str, url: str) -> str:
     """Set URL for a remote repository"""
     try:
-        refuse_option_like("name", name)
-        refuse_option_like("url", url)
-        repo.git.remote("set-url", "--end-of-options", name, url)
+        repo.git.remote("set-url", name, url)
         return f"✅ Successfully set URL for remote '{name}' -> {url}"
-    except OperandRefused as refused:
-        return fail(f"❌ {refused}")
     except GitCommandError as e:
         return fail(
             f"❌ Remote set-url failed: {clean_git_error_text(e.stderr, 'stderr')}"
@@ -157,11 +137,8 @@ def git_remote_set_url(repo: Repo, name: str, url: str) -> str:
 def git_remote_get_url(repo: Repo, name: str) -> str:
     """Get URL for a remote repository"""
     try:
-        refuse_option_like("name", name)
-        url = repo.git.remote("get-url", "--end-of-options", name)
+        url = repo.git.remote("get-url", name)
         return f"Remote '{name}' URL: {url}"
-    except OperandRefused as refused:
-        return fail(f"❌ {refused}")
     except GitCommandError as e:
         return fail(
             f"❌ Remote get-url failed: {clean_git_error_text(e.stderr, 'stderr')}"
@@ -180,8 +157,6 @@ def git_clone(
 ) -> str:
     """Clone a remote repository to a local path"""
     try:
-        refuse_option_like("repo_url", repo_url)
-        refuse_option_like("branch", branch)
         target = Path(target_path)
         if not target.parent.exists():
             raise ValueError(f"Parent directory does not exist: {target.parent}")
@@ -221,11 +196,11 @@ def git_fetch(
 ) -> str:
     """Fetch changes from remote repository"""
     try:
-        refuse_option_like("remote", remote)
-        refuse_option_like("branch", branch)
-        args = [*(["--prune"] if prune else []), "--end-of-options", remote]
+        args = [remote]
         if branch:
             args.append(branch)
+        if prune:
+            args.append("--prune")
 
         with transport_env(remote_transport_auth(repo, remote)) as extra:
             repo.git.fetch(*args, **extra)
@@ -238,8 +213,6 @@ def git_fetch(
             return f"✅ Successfully fetched from {remote}" + (
                 " (with prune)" if prune else ""
             )
-    except OperandRefused as refused:
-        return fail(f"❌ {refused}")
     except IdentityRefused as refusal:
         return refusal.as_failure()
     except GitCommandError as e:

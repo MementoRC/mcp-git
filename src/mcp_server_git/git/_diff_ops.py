@@ -6,7 +6,6 @@ import re
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
 from ._lock_retry import READ_ONLY_ENV
-from ._operand_guard import option_like
 from .error_text import clean_git_error_text
 
 logger = logging.getLogger(__name__)
@@ -79,14 +78,6 @@ def _validate_commit_range(commit_range: str) -> tuple[bool, str]:
     )
 
 
-def _option_like_operand(*values: str | None) -> str:
-    """Name of the first option-like operand ('' when none)."""
-    names = ("target", "commit_range", "base_commit", "target_commit")
-    return next(
-        (n for n, v in zip(names, values, strict=True) if v and option_like(v)), ""
-    )
-
-
 def _validate_diff_parameters(
     target: str | None = None,
     commit_range: str | None = None,
@@ -94,9 +85,6 @@ def _validate_diff_parameters(
     target_commit: str | None = None,
 ) -> tuple[bool, str]:
     """Validate that diff parameters are not conflicting or ambiguous"""
-    refused = _option_like_operand(target, commit_range, base_commit, target_commit)
-    if refused:
-        return False, f"Option-like or control-character {refused} is refused"
     provided_params = []
     if target:
         provided_params.append("target")

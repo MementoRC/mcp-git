@@ -9,7 +9,6 @@ from ..utils.tool_failure import fail
 from ._head_move_gate import gated_head_move
 from ._ignored_guard import ignored_overwrite_failure
 from ._lock_retry import run_index_op
-from ._operand_guard import option_like, refuse_option_like
 from ._pinned_checkout import head_state, verify_checkout
 from .error_text import clean_git_error_text
 
@@ -80,9 +79,6 @@ def git_create_branch(
     See issue #162 — silent failure to switch HEAD caused commits to land
     on the previous branch in multi-agent workflows.
     """
-    for name, value in (("branch_name", branch_name), ("start_point", start_point)):
-        if value and option_like(value):
-            return fail(f"❌ Option-like or control-character {name} is refused")
     try:
         # Use start_point if provided, otherwise fall back to base_branch
         effective_base = start_point if start_point is not None else base_branch
@@ -191,8 +187,6 @@ def git_checkout(
     would overwrite or remove ignored working-tree files, unless
     ``allow_overwrite_ignored=True`` (issue #283).
     """
-    if option_like(branch_name):
-        return fail("❌ Option-like or control-character branch_name is refused")
     try:
         if orphan:
             return _checkout_orphan(repo, branch_name)
@@ -237,8 +231,7 @@ def _resolve_branch_type(
 
 def _get_contains_set(repo: Repo, contains: str) -> set[str]:
     """Return set of branch names (stripped) that contain the given commit-ish."""
-    refuse_option_like("contains", contains)
-    raw = repo.git.branch(f"--contains={contains}")
+    raw = repo.git.branch("--contains", contains)
     names = set()
     for line in raw.splitlines():
         name = line.lstrip("* ").strip()

@@ -10,7 +10,6 @@ from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
 from ._git_env import git_env
 from ._git_exe import git_executable
-from ._operand_guard import refuse_option_like
 from ._push_auth import (
     PushAuth,
     configured_push_url,
@@ -158,15 +157,6 @@ def _validate_push_args(
     if error is None and refspec is not None:
         error = _validate_refspec_args(branch, set_upstream)
     return error
-
-
-def _refuse_option_like_operands(
-    remote: str, branch: str | None, refspec: str | None
-) -> None:
-    """Refuse a remote, branch or refspec that git would read as an option."""
-    refuse_option_like("remote", remote)
-    refuse_option_like("branch", branch)
-    refuse_option_like("refspec", refspec)
 
 
 def _push_refspec(
@@ -474,7 +464,6 @@ def git_push(
         # Before any transport (token, system git, plain): nobody pushes to
         # main/development, whatever the identity or force flags.
         refuse_protected_push(branch, refspec, lambda: _active_branch(repo), remote)
-        _refuse_option_like_operands(remote, branch, refspec)
 
         url = configured_push_url(repo, remote)
         auth = push_transport_auth(repo, remote, url)

@@ -202,7 +202,7 @@ class TestGitBranchListContains:
 
         assert "feature/x" in result
         assert "main" not in result
-        repo.git.branch.assert_called_once_with("--contains=abc123")
+        repo.git.branch.assert_called_once_with("--contains", "abc123")
 
     def test_contains_no_match_returns_no_branches_found(self):
         """If no branches contain the commit, return 'No branches found'."""

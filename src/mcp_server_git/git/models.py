@@ -2,15 +2,7 @@
 
 from typing import Literal
 
-from pydantic import (
-    AliasChoices,
-    BaseModel,
-    Field,
-    field_validator,
-    model_validator,
-)
-
-from ._operand_guard import refuse_option_like
+from pydantic import AliasChoices, BaseModel, Field, model_validator
 
 
 class GitStatus(BaseModel):
@@ -343,11 +335,6 @@ class GitPush(BaseModel):
         return self
 
 
-def _operand(value: str | None) -> str | None:
-    refuse_option_like("operand", value)
-    return value
-
-
 class GitPull(BaseModel):
     repo_path: str
     remote: str = "origin"
@@ -356,8 +343,6 @@ class GitPull(BaseModel):
         default=False,
         description="Refuse to pull unless it fast-forwards (--ff-only)",
     )
-
-    _operands = field_validator("remote", "branch")(_operand)
 
 
 class GitFetch(BaseModel):
@@ -368,22 +353,16 @@ class GitFetch(BaseModel):
         default=False, description="Prune deleted remote-tracking refs (--prune)"
     )
 
-    _operands = field_validator("remote", "branch")(_operand)
-
 
 class GitRemoteAdd(BaseModel):
     repo_path: str
     name: str
     url: str
 
-    _operands = field_validator("name", "url")(_operand)
-
 
 class GitRemoteRemove(BaseModel):
     repo_path: str
     name: str
-
-    _operands = field_validator("name")(_operand)
 
 
 class GitRemoteList(BaseModel):
