@@ -1,5 +1,7 @@
 """Worktree remove/move operations (split out of operations_extended, #387)."""
 
+import os
+
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
 from ._operand_guard import option_like
@@ -17,6 +19,13 @@ _WORKTREE_HINT = (
 def _with_worktree_hint(stderr: str) -> str:
     """Append a hint when git says repo_path is the wrong repository."""
     return stderr + _WORKTREE_HINT if _NOT_A_WORKTREE in stderr else stderr
+
+
+def _final_move_path(worktree_path: str, new_path: str) -> str:
+    """Where git will place the worktree: INSIDE new_path when it is a directory."""
+    if os.path.isdir(new_path):
+        return os.path.join(new_path, os.path.basename(worktree_path.rstrip("/")))
+    return new_path
 
 
 def git_worktree_remove(
@@ -65,8 +74,9 @@ def git_worktree_move(
             args.extend(["--force", "--force"])
         args.extend(["--", worktree_path, new_path])
 
+        final_path = _final_move_path(worktree_path, new_path)
         repo.git.worktree(*args)
-        return f"✅ Moved worktree: {worktree_path} → {new_path}"
+        return f"✅ Moved worktree: {worktree_path} → {final_path}"
 
     except GitCommandError as e:
         stderr = _with_worktree_hint(clean_git_error_text(e.stderr, "stderr"))

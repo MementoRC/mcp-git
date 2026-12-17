@@ -74,6 +74,28 @@ def test_git_worktree_move_relocates_worktree_when_head_detached(
     assert new.is_dir()
     assert Repo(new).head.is_detached
     assert "detached" in git_worktree_list(repo)
+    registered = [
+        line.removeprefix("worktree ")
+        for line in repo.git.worktree("list", "--porcelain").splitlines()
+        if line.startswith("worktree ")
+    ]
+    assert str(new.resolve()) in registered
+    assert str(wt.resolve()) not in registered
+
+
+def test_git_worktree_move_reports_nested_path_when_new_path_is_existing_dir(
+    repo: Repo, linked: Path, tmp_path: Path
+):
+    target = tmp_path / "container"
+    target.mkdir()
+
+    result = git_worktree_move(repo, str(linked), str(target))
+
+    final = target / linked.name
+    assert "✅" in result
+    assert final.is_dir()
+    assert f"→ {final}" in result
+    assert f"worktree {final.resolve()}" in repo.git.worktree("list", "--porcelain")
 
 
 def test_git_worktree_move_fails_when_worktree_locked_and_force_false(
@@ -163,4 +185,5 @@ def test_git_worktree_move_omits_hint_when_failure_unrelated_to_repo(
 
     result = git_worktree_move(repo, str(linked), str(tmp_path / "moved"))
 
+    assert "locked" in str(result)
     assert _HINT not in str(result)
