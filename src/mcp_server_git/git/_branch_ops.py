@@ -80,9 +80,11 @@ def git_create_branch(
     See issue #162 — silent failure to switch HEAD caused commits to land
     on the previous branch in multi-agent workflows.
     """
+    # base_branch is only an operand when no start_point overrides it.
+    used_base = None if start_point is not None else base_branch
     for name, value in (
         ("branch_name", branch_name),
-        ("base_branch", base_branch),
+        ("base_branch", used_base),
         ("start_point", start_point),
     ):
         if value and option_like(value):

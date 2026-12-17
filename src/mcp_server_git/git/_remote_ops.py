@@ -181,8 +181,12 @@ def git_clone(
     """Clone a remote repository to a local path"""
     try:
         refuse_option_like("repo_url", repo_url)
-        refuse_option_like("target_path", target_path)
         refuse_option_like("branch", branch)
+        if any(c in target_path for c in ("\x00", "\n", "\r")):
+            raise OperandRefused("Control-character target_path is refused")
+        if target_path.startswith("-"):
+            # GitPython passes '--' before url and path; './' keeps it relative.
+            target_path = f"./{target_path}"
         target = Path(target_path)
         if not target.parent.exists():
             raise ValueError(f"Parent directory does not exist: {target.parent}")

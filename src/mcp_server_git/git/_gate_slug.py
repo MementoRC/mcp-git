@@ -11,7 +11,6 @@ import logging
 
 from ..identity import slug_from_url
 from ..utils.git_import import GitCommandError, Repo
-from ._operand_guard import option_like
 from ._remote_url import effective_remote_urls
 from .error_text import clean_git_error_text
 
@@ -43,16 +42,19 @@ def _remote_names(repo: Repo) -> list[str]:
         keys = [f"branch.{branch}.pushRemote", *keys, f"branch.{branch}.remote"]
     for key in keys:
         names.extend(v for v in _config_values(repo, key) if v and v not in names)
-    return [n for n in names if not option_like(n)]
+    return names
 
 
 def _candidate_urls(repo: Repo, remote: str) -> list[str]:
+    # Names come from the repo's own config, not from a caller: option-like
+    # ones stay candidates (dropping one could hide a protected slug) and are
+    # resolved behind --end-of-options.
     configured = _config_values(repo, f"remote.{remote}.url")
     if not configured:
         return []
     return [
-        *effective_remote_urls(repo, remote),
-        *effective_remote_urls(repo, remote, push=True),
+        *effective_remote_urls(repo, remote, trusted=True),
+        *effective_remote_urls(repo, remote, push=True, trusted=True),
         *configured,
     ]
 
@@ -64,9 +66,7 @@ def repo_slugs(repo: Repo) -> list[str]:
     must not hide the slug a second remote still carries.
     """
     names = _remote_names(repo)
-    names += [
-        r.name for r in repo.remotes if r.name not in names and not option_like(r.name)
-    ]
+    names += [r.name for r in repo.remotes if r.name not in names]
     slugs: list[str] = []
     for remote in names:
         for url in _candidate_urls(repo, remote):

@@ -211,8 +211,6 @@ def test_git_clone_refuses_when_url_branch_or_target_is_option_like(tmp_path):
     results = [
         git_clone(f"--upload-pack=touch {marker}", str(tmp_path / "c1")),
         git_clone("x", str(tmp_path / "c2"), branch="--upload-pack=x"),
-        git_clone("x", f"--upload-pack=touch {marker}"),
-        git_clone("x", "-c core.sshCommand=x"),
         git_clone("x", "a\nb"),
     ]
     for result in results:
@@ -360,10 +358,29 @@ def test_git_push_refuses_option_like_operands_when_repo_has_remote(pair):
     assert not marker.exists()
 
 
-def test_repo_slugs_skips_option_like_remote_names_when_config_holds_them(pair):
-    repo, _ = pair
+def test_repo_slugs_keeps_option_like_remote_names_when_config_holds_them(pair):
+    repo, marker = pair
     work = Path(repo.working_dir)
-    _run(work, "remote", "set-url", "origin", "https://github.com/o/r.git")
-    _run(work, "config", "remote.pushDefault", "--upload-pack=x")
-    _run(work, "config", "branch.trunk.pushRemote", "-c")
-    assert repo_slugs(repo) == ["o/r"]
+    _run(work, "remote", "set-url", "origin", "https://github.com/o/open.git")
+    _run(work, "config", "remote.-x.url", "https://github.com/o/protected.git")
+    _run(work, "config", "remote.pushDefault", "-x")
+    slugs = repo_slugs(repo)
+    assert "o/open" in slugs
+    assert "o/protected" in slugs
+    assert not marker.exists()
+
+
+def test_git_clone_accepts_dash_prefixed_target_when_relative(
+    pair, tmp_path, monkeypatch
+):
+    repo, _ = pair
+    monkeypatch.chdir(tmp_path)
+    url = repo.git.remote("get-url", "origin")
+    assert "Cloned" in git_clone(url, "-work")
+    assert (tmp_path / "-work" / ".git").exists()
+
+
+def test_git_create_branch_ignores_base_branch_when_start_point_given(pair):
+    repo, _ = pair
+    result = git_create_branch(repo, "ok", base_branch="--detach", start_point="trunk")
+    assert "Created" in result
