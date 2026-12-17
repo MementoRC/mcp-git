@@ -15,6 +15,7 @@ from mcp_server_git.repository_binding import (
     RemoteContaminationError,
     RepositoryBindingError,
 )
+from mcp_server_git.server_metadata import __version__
 from mcp_server_git.transport.http_server import HTTPGitServer
 
 INIT_BODY = {"jsonrpc": "2.0", "method": "initialize", "id": 1}
@@ -86,7 +87,7 @@ class TestRoutes:
 
     def test_app_returns_metadata_when_built(self, server):
         assert server.app.title == "MCP Git HTTP Server"
-        assert server.app.version == "1.0.0"
+        assert server.app.version == __version__
 
     async def test_sse_returns_stream_response_when_get_mcp_called(self, server):
         route = next(
@@ -228,9 +229,10 @@ class TestInitialize:
             "result": {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {"tools": {"listChanged": True}},
-                "serverInfo": {"name": "mcp-git", "version": "1.0.0"},
+                "serverInfo": {"name": "mcp-git", "version": __version__},
             },
         }
+        assert response.json()["result"]["serverInfo"]["version"] == __version__
         assert response.headers["MCP-Session-Id"].startswith("mcp-")
         assert response.headers["MCP-Protocol-Version"] == "2024-11-05"
 
