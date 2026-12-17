@@ -15,6 +15,7 @@ from mcp_server_git.git._bundle_ops import git_bundle_create, git_bundle_verify
 from mcp_server_git.git._commit_ops import git_blame, git_log, git_reflog, git_show
 from mcp_server_git.git._config_ops import git_config_get, git_config_set
 from mcp_server_git.git._diff_ops import git_diff
+from mcp_server_git.git._gate_slug import repo_slugs
 from mcp_server_git.git._operand_guard import OperandRefused, refuse_option_like
 from mcp_server_git.git._push_ops import git_push
 from mcp_server_git.git._remote_ops import (
@@ -113,6 +114,7 @@ def test_git_fetch_accepts_dash_inside_name_when_remote_is_hyphenated(pair):
     url = repo.git.remote("get-url", "origin")
     _run(work, "remote", "add", "my-remote", url)
     assert "Successfully fetched" in git_fetch(repo, "my-remote", "trunk")
+    assert repo.git.rev_parse("--verify", "refs/remotes/my-remote/trunk")
     assert "Successfully pulled" in git_pull(repo, "my-remote", "trunk")
 
 
@@ -204,12 +206,15 @@ def test_remote_management_still_works_when_names_are_ordinary(pair):
     assert "removed" in git_remote_remove(repo, "other-remote")
 
 
-def test_git_clone_raises_when_url_or_branch_is_option_like(tmp_path):
+def test_git_clone_refuses_when_url_branch_or_target_is_option_like(tmp_path):
     marker = tmp_path / "marker"
-    with pytest.raises(OperandRefused):
-        git_clone(f"--upload-pack=touch {marker}", str(tmp_path / "c1"))
-    with pytest.raises(OperandRefused):
-        git_clone("x", str(tmp_path / "c2"), branch="--upload-pack=x")
+    results = [
+        git_clone(f"--upload-pack=touch {marker}", str(tmp_path / "c1")),
+        git_clone("x", str(tmp_path / "c2"), branch="--upload-pack=x"),
+        git_clone("x", "a\nb"),
+    ]
+    for result in results:
+        assert "refused" in str(result)
     assert not marker.exists()
 
 
@@ -250,6 +255,7 @@ def test_git_create_branch_and_checkout_refuse_option_like_names_when_repo_clean
     repo, _ = pair
     assert "refused" in str(git_create_branch(repo, "--orphan"))
     assert "refused" in str(git_create_branch(repo, "ok", start_point="-x"))
+    assert "refused" in str(git_create_branch(repo, "ok", base_branch="--detach"))
     assert "refused" in str(git_checkout(repo, "--orphan", orphan=True))
     assert "refused" in str(git_checkout(repo, "-b"))
     assert "Created" in git_create_branch(repo, "my-branch")
@@ -277,13 +283,13 @@ def test_git_submodule_add_and_update_refuse_option_like_operands_when_repo_clea
     repo, marker = pair
     bad = f"--upload-pack=touch {marker}"
     url = "https://example.com/r.git"
+    assert "Invalid URL scheme" in str(git_submodule_add(repo, bad, "sub"))
     for result in (
-        git_submodule_add(repo, bad, "sub"),
         git_submodule_add(repo, url, f"-c core.sshCommand=touch {marker}"),
         git_submodule_add(repo, url, "sub", branch=bad),
         git_submodule_update(repo, paths=[bad]),
     ):
-        assert "✅" not in str(result)
+        assert "refused" in str(result)
     assert "refused" in str(git_submodule_add(repo, url, "-x"))
     assert "refused" in str(git_submodule_update(repo, paths=["-x"]))
     assert not marker.exists()
@@ -345,4 +351,36 @@ def test_git_push_refuses_option_like_operands_when_repo_has_remote(pair):
     assert "refused" in str(git_push(repo, remote=bad))
     assert "refused" in str(git_push(repo, branch=bad))
     assert "refused" in str(git_push(repo, refspec=bad))
+    lease = git_push(
+        repo, branch="feature/x", force_with_lease=True, force_with_lease_expect=bad
+    )
+    assert "refused" in str(lease)
     assert not marker.exists()
+
+
+def test_repo_slugs_keeps_option_like_remote_names_when_config_holds_them(pair):
+    repo, marker = pair
+    work = Path(repo.working_dir)
+    _run(work, "remote", "set-url", "origin", "https://github.com/o/open.git")
+    _run(work, "config", "remote.-x.url", "https://github.com/o/protected.git")
+    _run(work, "config", "remote.pushDefault", "-x")
+    slugs = repo_slugs(repo)
+    assert "o/open" in slugs
+    assert "o/protected" in slugs
+    assert not marker.exists()
+
+
+def test_git_clone_accepts_dash_prefixed_target_when_relative(
+    pair, tmp_path, monkeypatch
+):
+    repo, _ = pair
+    monkeypatch.chdir(tmp_path)
+    url = repo.git.remote("get-url", "origin")
+    assert "Cloned" in git_clone(url, "-work")
+    assert (tmp_path / "-work" / ".git").exists()
+
+
+def test_git_create_branch_ignores_base_branch_when_start_point_given(pair):
+    repo, _ = pair
+    result = git_create_branch(repo, "ok", base_branch="--detach", start_point="trunk")
+    assert "Created" in result

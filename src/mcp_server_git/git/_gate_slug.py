@@ -46,12 +46,15 @@ def _remote_names(repo: Repo) -> list[str]:
 
 
 def _candidate_urls(repo: Repo, remote: str) -> list[str]:
+    # Names come from the repo's own config, not from a caller: option-like
+    # ones stay candidates (dropping one could hide a protected slug) and are
+    # resolved behind --end-of-options.
     configured = _config_values(repo, f"remote.{remote}.url")
     if not configured:
         return []
     return [
-        *effective_remote_urls(repo, remote),
-        *effective_remote_urls(repo, remote, push=True),
+        *effective_remote_urls(repo, remote, trusted=True),
+        *effective_remote_urls(repo, remote, push=True, trusted=True),
         *configured,
     ]
 

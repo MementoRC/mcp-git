@@ -77,7 +77,7 @@ def _probe(run: Callable[[], object]) -> list[str]:
 
 
 def effective_remote_urls(
-    repo: Repo | None, remote: str, *, push: bool = False
+    repo: Repo | None, remote: str, *, push: bool = False, trusted: bool = False
 ) -> list[str]:
     """Every URL git will contact for *remote* (``insteadOf`` rewrites applied).
 
@@ -86,8 +86,13 @@ def effective_remote_urls(
     ``git ls-remote --get-url`` (which also expands a literal URL, without
     contacting it) otherwise. *repo* ``None`` expands against global config only
     (a clone has no repository yet).
+
+    *trusted* is for names read from the repository's own config (never
+    caller-supplied): they are not refused for looking like options, because
+    ``--end-of-options`` already keeps them operands.
     """
-    refuse_option_like("remote", remote)
+    if not trusted:
+        refuse_option_like("remote", remote)
     runner = repo.git if repo is not None else _gitpython.Git()
     flags = ["--push"] if push else []
     configured = (

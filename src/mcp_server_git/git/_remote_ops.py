@@ -182,6 +182,11 @@ def git_clone(
     try:
         refuse_option_like("repo_url", repo_url)
         refuse_option_like("branch", branch)
+        if any(c in target_path for c in ("\x00", "\n", "\r")):
+            raise OperandRefused("Control-character target_path is refused")
+        if target_path.startswith("-"):
+            # GitPython passes '--' before url and path; './' keeps it relative.
+            target_path = f"./{target_path}"
         target = Path(target_path)
         if not target.parent.exists():
             raise ValueError(f"Parent directory does not exist: {target.parent}")
@@ -201,6 +206,8 @@ def git_clone(
             Repo.clone_from(repo_url, target_path, multi_options=multi_options, **extra)
 
         return f"✅ Cloned {repo_url} to {target_path}"
+    except OperandRefused as refused:
+        return fail(f"❌ {refused}")
     except ValueError:
         raise
     except IdentityRefused as refusal:
