@@ -161,12 +161,16 @@ def _validate_push_args(
 
 
 def _refuse_option_like_operands(
-    remote: str, branch: str | None, refspec: str | None
+    remote: str,
+    branch: str | None,
+    refspec: str | None,
+    lease_expect: str | None = None,
 ) -> None:
-    """Refuse a remote, branch or refspec that git would read as an option."""
+    """Refuse a remote, branch, refspec or lease that git would read as an option."""
     refuse_option_like("remote", remote)
     refuse_option_like("branch", branch)
     refuse_option_like("refspec", refspec)
+    refuse_option_like("force_with_lease_expect", lease_expect)
 
 
 def _push_refspec(
@@ -474,7 +478,7 @@ def git_push(
         # Before any transport (token, system git, plain): nobody pushes to
         # main/development, whatever the identity or force flags.
         refuse_protected_push(branch, refspec, lambda: _active_branch(repo), remote)
-        _refuse_option_like_operands(remote, branch, refspec)
+        _refuse_option_like_operands(remote, branch, refspec, force_with_lease_expect)
 
         url = configured_push_url(repo, remote)
         auth = push_transport_auth(repo, remote, url)

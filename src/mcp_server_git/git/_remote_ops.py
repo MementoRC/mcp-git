@@ -181,6 +181,7 @@ def git_clone(
     """Clone a remote repository to a local path"""
     try:
         refuse_option_like("repo_url", repo_url)
+        refuse_option_like("target_path", target_path)
         refuse_option_like("branch", branch)
         target = Path(target_path)
         if not target.parent.exists():
@@ -201,6 +202,8 @@ def git_clone(
             Repo.clone_from(repo_url, target_path, multi_options=multi_options, **extra)
 
         return f"✅ Cloned {repo_url} to {target_path}"
+    except OperandRefused as refused:
+        return fail(f"❌ {refused}")
     except ValueError:
         raise
     except IdentityRefused as refusal:

@@ -11,6 +11,7 @@ import logging
 
 from ..identity import slug_from_url
 from ..utils.git_import import GitCommandError, Repo
+from ._operand_guard import option_like
 from ._remote_url import effective_remote_urls
 from .error_text import clean_git_error_text
 
@@ -42,7 +43,7 @@ def _remote_names(repo: Repo) -> list[str]:
         keys = [f"branch.{branch}.pushRemote", *keys, f"branch.{branch}.remote"]
     for key in keys:
         names.extend(v for v in _config_values(repo, key) if v and v not in names)
-    return names
+    return [n for n in names if not option_like(n)]
 
 
 def _candidate_urls(repo: Repo, remote: str) -> list[str]:
@@ -63,7 +64,9 @@ def repo_slugs(repo: Repo) -> list[str]:
     must not hide the slug a second remote still carries.
     """
     names = _remote_names(repo)
-    names += [r.name for r in repo.remotes if r.name not in names]
+    names += [
+        r.name for r in repo.remotes if r.name not in names and not option_like(r.name)
+    ]
     slugs: list[str] = []
     for remote in names:
         for url in _candidate_urls(repo, remote):

@@ -80,7 +80,11 @@ def git_create_branch(
     See issue #162 — silent failure to switch HEAD caused commits to land
     on the previous branch in multi-agent workflows.
     """
-    for name, value in (("branch_name", branch_name), ("start_point", start_point)):
+    for name, value in (
+        ("branch_name", branch_name),
+        ("base_branch", base_branch),
+        ("start_point", start_point),
+    ):
         if value and option_like(value):
             return fail(f"❌ Option-like or control-character {name} is refused")
     try:
