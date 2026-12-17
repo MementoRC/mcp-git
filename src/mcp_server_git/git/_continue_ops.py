@@ -100,7 +100,8 @@ def _run_continue(repo: Repo, operation: str) -> str:
     argv = ["git", *DIR_RENAMES, operation, "--continue"]
     # The env's PATH carries repo-controlled hook prefixes: launch the absolute
     # git of the server's own PATH, never a bare ``git`` looked up on them (#388).
-    result = subprocess.run(
+    # Fixed argv, no shell, operation validated by git_continue, git pinned.
+    result = subprocess.run(  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
         pin_git_argv(argv),
         cwd=repo.working_dir,
         capture_output=True,
