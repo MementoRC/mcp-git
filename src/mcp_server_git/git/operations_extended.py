@@ -11,6 +11,7 @@ from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
 from ._gate_early import pathspec_paths
 from ._head_move_gate import gated_head_move
+from ._operand_guard import option_like
 from ._protected_paths import gated_call
 from ._ref_validation import DANGEROUS_CHARS
 from ._ref_validation import validate_ref as _validate_ref
@@ -56,6 +57,8 @@ def git_restore(
     """Restore working tree files or unstage files."""
     if not files:
         return fail("❌ No files specified to restore")
+    if any(option_like(path) for path in files):
+        return fail("❌ Option-like or control-character path is refused")
 
     if source:
         error = _validate_ref(source, "source")
@@ -213,7 +216,7 @@ def git_worktree_remove(
     force: bool = False,
 ) -> str:
     """Remove a worktree."""
-    if DANGEROUS_CHARS.search(worktree_path):
+    if DANGEROUS_CHARS.search(worktree_path) or option_like(worktree_path):
         return fail(f"❌ Invalid characters in worktree path: '{worktree_path}'")
 
     try:
@@ -239,14 +242,14 @@ def _validate_worktree_add(
     commit_ish: str | None,
 ) -> str | None:
     """Return a failure for invalid git_worktree_add inputs, else None."""
-    if DANGEROUS_CHARS.search(worktree_path):
+    if DANGEROUS_CHARS.search(worktree_path) or option_like(worktree_path):
         return fail(f"❌ Invalid characters in worktree path: '{worktree_path}'")
     for label, value in (
         ("branch", branch),
         ("new_branch", new_branch),
         ("commit_ish", commit_ish),
     ):
-        if value and DANGEROUS_CHARS.search(value):
+        if value and (DANGEROUS_CHARS.search(value) or option_like(value)):
             return fail(f"❌ Invalid characters in {label}: '{value}'")
 
     if commit_ish and branch and not new_branch:

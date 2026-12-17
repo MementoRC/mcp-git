@@ -5,6 +5,7 @@ import logging
 from ..identity.refusal import IdentityRefused
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
+from ._operand_guard import OperandRefused, refuse_option_like
 from ._transport_auth import (
     submodule_transport_auth,
     supplied_url_auth,
@@ -98,14 +99,19 @@ def git_submodule_add(
     if any(char in url for char in dangerous_chars):
         return fail(f"❌ Invalid characters in URL: {url}")
     try:
+        refuse_option_like("url", url)
+        refuse_option_like("path", path)
+        refuse_option_like("branch", branch)
         args = ["add"]
         if branch:
             args.extend(["--branch", branch])
-        args.extend([url, path])
+        args.extend(["--", url, path])
         with transport_env(supplied_url_auth(repo, url)) as extra:
             repo.git.submodule(*args, **extra)
         branch_info = f" (branch: {branch})" if branch else ""
         return f"✅ Submodule added at '{path}' from {url}{branch_info}"
+    except OperandRefused as refusal:
+        return fail(f"❌ {refusal}")
     except IdentityRefused as refusal:
         return refusal.as_failure()
     except GitCommandError as e:
@@ -136,6 +142,8 @@ def git_submodule_update(
         Success or error message
     """
     try:
+        for selector in paths or []:
+            refuse_option_like("path", selector)
         flags = [
             name
             for name, on in (
@@ -145,12 +153,15 @@ def git_submodule_update(
             )
             if on
         ]
-        args = ["update", *(f"--{name}" for name in flags), *(paths or [])]
+        selectors = ["--", *paths] if paths else []
+        args = ["update", *(f"--{name}" for name in flags), *selectors]
         with transport_env(submodule_transport_auth(repo, paths)) as extra:
             repo.git.submodule(*args, **extra)
         scope = ", ".join(paths) if paths else "all submodules"
         flag_info = f" [{', '.join(flags)}]" if flags else ""
         return f"✅ Submodules updated{flag_info}: {scope}"
+    except OperandRefused as refusal:
+        return fail(f"❌ {refusal}")
     except IdentityRefused as refusal:
         return refusal.as_failure()
     except GitCommandError as e:

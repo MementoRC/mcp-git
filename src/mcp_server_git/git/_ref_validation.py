@@ -8,12 +8,15 @@ needed the same dangerous-character guard, mirroring the precedent set by
 import re
 
 from ..utils.tool_failure import fail
+from ._operand_guard import option_like
 
 DANGEROUS_CHARS = re.compile(r"[;&|`$()]")
 
 
 def validate_ref(ref: str, param_name: str) -> str | None:
     """Validate a git ref for dangerous characters. Returns error string or None."""
+    if option_like(ref):
+        return fail(f"❌ Option-like or control-character {param_name} is refused")
     if DANGEROUS_CHARS.search(ref):
         return fail(f"❌ Invalid characters detected in {param_name}: '{ref}'")
     return None
