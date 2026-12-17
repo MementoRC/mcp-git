@@ -13,7 +13,7 @@ from .utils.credential_helpers import credential_helper_health
 
 # Keep in sync with [project] version in pyproject.toml. The sync is asserted
 # by tests/unit/test_server_metadata.py.
-__version__ = "0.6.3"
+__version__ = "0.6.4"
 
 _DOMAIN_DESCRIPTIONS = {
     "git": "Local git operations",
