@@ -11,6 +11,7 @@ from ._incoming_paths import merge_paths, resolve_commit, run_replaying
 from ._lock_retry import READ_ONLY_ENV
 from ._protected_paths import current_branch_name, gated_call
 from .error_text import clean_git_error_text
+from .hook_env import hook_missing_tool
 
 __all__ = ["git_merge"]
 
@@ -152,6 +153,15 @@ def _merge_argv(
     return args
 
 
+def _merge_failure(repo: Repo, error_text: str) -> str:
+    """Failure text for a ``git merge`` that exited non-zero with *error_text*."""
+    if missing := hook_missing_tool(repo.working_dir, error_text):
+        return missing
+    if "conflict" in error_text.lower():
+        return fail("❌ Merge failed due to conflicts. Resolve conflicts and commit")
+    return fail(f"❌ Merge failed: {error_text}")
+
+
 def git_merge(
     repo: Repo,
     source_branch: str | None = None,
@@ -212,11 +222,6 @@ def git_merge(
         return f"✅ Successfully merged {ref} into {current_branch}\n{result}{report}"
 
     except GitCommandError as e:
-        error_text = clean_git_error_text(e.stderr, "stderr")
-        if "conflict" in error_text.lower():
-            return fail(
-                "❌ Merge failed due to conflicts. Resolve conflicts and commit"
-            )
-        return fail(f"❌ Merge failed: {error_text}")
+        return _merge_failure(repo, clean_git_error_text(e.stderr, "stderr"))
     except Exception as e:
         return fail(f"❌ Merge error: {str(e)}")

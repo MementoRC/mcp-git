@@ -2,16 +2,16 @@
 
 import subprocess
 
-from ..identity.env_policy import build_child_env
 from ..identity.refusal import PROTECTED_PATH_REFUSED, IdentityRefused
-from ..identity.ssh_signing import ssh_signing_format
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
 from ._gate_git_version import require_gate_git
+from ._git_env import git_env
 from ._incoming_paths import DIR_RENAMES, sequencer_todo_paths
 from ._protected_paths import gated_call, staged_paths
 from ._rebase_postcheck import continue_guarded
 from .error_text import clean_git_error_text
+from .hook_env import hook_missing_tool
 
 __all__ = ["git_abort", "git_continue"]
 
@@ -44,7 +44,9 @@ def git_abort(repo: Repo, operation: str) -> str:
 
 
 def _describe_continue_failure(
-    result: subprocess.CompletedProcess[str], operation: str
+    result: subprocess.CompletedProcess[str],
+    operation: str,
+    working_dir: str | None = None,
 ) -> str:
     """Translate a failed `git <operation> --continue` into a helpful message."""
     # Failed - return stderr which contains the error message
@@ -59,7 +61,9 @@ def _describe_continue_failure(
         or "no cherry-pick in progress" in error_output
     ):
         return fail(f"❌ No {operation} in progress to continue")
-    elif "conflicts" in error_output.lower():
+    if working_dir and (missing := hook_missing_tool(working_dir, error_output)):
+        return missing
+    if "conflicts" in error_output.lower():
         return fail(
             f"❌ Unresolved conflicts remain. Resolve conflicts before continuing {operation}"
         )
@@ -92,17 +96,17 @@ def _continue_paths(repo: Repo, operation: str) -> list[str]:
 def _run_continue(repo: Repo, operation: str) -> str:
     # Use subprocess for all continue operations to ensure reliable execution
     # This avoids GitPython's interactive operation handling issues
+    argv = ["git", *DIR_RENAMES, operation, "--continue"]
     result = subprocess.run(
-        ["git", *DIR_RENAMES, operation, "--continue"],
+        argv,
         cwd=repo.working_dir,
         capture_output=True,
         text=True,
         timeout=60,  # 60 second timeout for continue operations
-        # Headless server has no editor; "true" accepts the prepared message as-is
-        env=build_child_env(
-            signing=ssh_signing_format(repo.working_dir),
-            extra={"GIT_EDITOR": "true"},
-        ),
+        # Headless server has no editor; "true" accepts the prepared message as-is.
+        # git_env also puts the repo's tool dirs on PATH for the hooks (#389) and
+        # keeps SSH_AUTH_SOCK for ssh signing.
+        env=git_env(argv, extra={"GIT_EDITOR": "true"}, cwd=repo.working_dir),
     )
 
     if result.returncode == 0:
@@ -112,7 +116,7 @@ def _run_continue(repo: Repo, operation: str) -> str:
         if output:
             success_msg += f"\n{output}"
         return success_msg
-    return _describe_continue_failure(result, operation)
+    return _describe_continue_failure(result, operation, repo.working_dir)
 
 
 def _continue_run(repo: Repo, operation: str) -> str:

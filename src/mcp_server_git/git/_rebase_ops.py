@@ -19,6 +19,7 @@ from ._merge_cmd import git_merge
 from ._protected_paths import current_branch_name, gated_call
 from ._rebase_postcheck import pick_guarded, replay_guarded
 from .error_text import clean_git_error_text
+from .hook_env import hook_missing_tool
 
 logger = logging.getLogger(__name__)
 
@@ -293,6 +294,8 @@ def git_rebase(
         return fail(f"❌ Rebase failed: {e}")
     except GitCommandError as e:
         error_text = clean_git_error_text(e.stderr, "stderr")
+        if missing := hook_missing_tool(repo.working_dir, error_text):
+            return missing
         if "conflict" in error_text.lower():
             return fail(
                 "❌ Rebase failed due to conflicts. Resolve conflicts and run 'git rebase --continue'"
@@ -358,6 +361,8 @@ def git_cherry_pick(
 
     except GitCommandError as e:
         error_text = clean_git_error_text(e.stderr, "stderr")
+        if missing := hook_missing_tool(repo.working_dir, error_text):
+            return missing
         if "conflict" in error_text.lower():
             return fail(
                 "❌ Cherry-pick failed due to conflicts. Resolve conflicts and continue"

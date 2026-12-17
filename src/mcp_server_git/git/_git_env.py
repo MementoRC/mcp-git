@@ -32,6 +32,7 @@ from .hook_env import hook_path_env, repo_hook_prefixes
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "HOOK_SUBCOMMANDS",
     "NETWORK_SUBCOMMANDS",
     "git_env",
     "git_subcommand",
@@ -42,6 +43,10 @@ __all__ = [
 NETWORK_SUBCOMMANDS = frozenset(
     {"fetch", "pull", "push", "clone", "submodule", "ls-remote"}
 )
+
+# Subcommands that run user hooks (pre-push, pre-merge-commit, pre-rebase, ...);
+# ``pull`` runs merge or rebase. Commit-creating ones are covered by their own call.
+HOOK_SUBCOMMANDS = frozenset({"push", "merge", "rebase", "cherry-pick", "pull"})
 
 # Absolute dir holding ``mcp_server_git``: the helper runs in the repo's cwd, where
 # a relative PYTHONPATH (``src``) would not resolve.
@@ -159,7 +164,7 @@ def git_env(
     env = build_child_env(
         base, signing=_keeps_ssh_socket(sub, command, cwd), extra=extra
     )
-    if sub == "push":  # pre-push hooks need the repo's tool PATH (#388)
+    if sub in HOOK_SUBCOMMANDS:  # hooks need the repo's tool PATH (#388, #389)
         root, _ = _global_options(command, cwd)
         env.update(hook_path_env(repo_hook_prefixes(root), env.get("PATH", "")))
     if sub not in NETWORK_SUBCOMMANDS:
