@@ -27,7 +27,11 @@ from ..identity.policy import is_strict
 from ..identity.ssh_signing import ssh_signing_format
 from ..utils.git_import import git as _gitpython
 from ._git_exe import pin_git_argv
-from .hook_env import hook_path_env, repo_hook_prefixes
+from .hook_env import (
+    hook_path_env,
+    repo_hook_prefixes,
+    strip_server_activation,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -166,6 +170,7 @@ def git_env(
     )
     if sub in HOOK_SUBCOMMANDS:  # hooks need the repo's tool PATH (#388, #389)
         root, _ = _global_options(command, cwd)
+        env = strip_server_activation(env)  # #396
         env.update(hook_path_env(repo_hook_prefixes(root), env.get("PATH", "")))
     if sub not in NETWORK_SUBCOMMANDS:
         return env

@@ -6,7 +6,8 @@ only already-installed env directories are used.
 """
 
 import os
-from collections.abc import Iterable
+import sys
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ..utils.tool_failure import ToolFailure
@@ -28,11 +29,13 @@ __all__ = [
     "missing_tool_failure",
     "missing_tool_output",
     "repo_hook_prefixes",
+    "strip_server_activation",
 ]
 
 HOOK_PATH_ENV = "MCP_GIT_HOOK_PATH"
 HOOK_PIXI_ENV = "MCP_GIT_HOOK_PIXI_ENV"
 _PIXI_ORDER = ("default", "dev", "quality")
+_ACTIVATION_VAR_PREFIXES = ("PIXI_", "CONDA_")
 _PYPROJECT_READ_LIMIT = 256 * 1024  # bytes; ``[tool.pixi`` sits near the top
 
 
@@ -142,12 +145,57 @@ def repo_hook_prefixes(working_dir: str | Path) -> list[str]:
     return hook_path_prefixes(working_dir, main_worktree_root(working_dir))
 
 
+def _detect_server_env_roots() -> tuple[Path, ...]:
+    """Env roots of the running server: its conda/pixi/venv prefix, ``CONDA_PREFIX``
+    and ``$PIXI_PROJECT_ROOT/.pixi/envs``. A system prefix (``/usr``) is no env."""
+    roots: list[Path] = []
+    prefix = Path(sys.prefix)
+    if (prefix / "conda-meta").is_dir() or (prefix / "pyvenv.cfg").is_file():
+        roots.append(prefix)
+    conda = os.environ.get("CONDA_PREFIX")
+    if conda:
+        roots.append(Path(conda))
+    project = os.environ.get("PIXI_PROJECT_ROOT")
+    if project:
+        roots.append(Path(project) / ".pixi" / "envs")
+    return tuple(dict.fromkeys(roots))
+
+
+# Captured when the server starts: later PATH/env edits must not move it.
+_SERVER_ENV_ROOTS = _detect_server_env_roots()
+
+
+def _in_server_env(entry: str) -> bool:
+    path = Path(os.path.normpath(entry))
+    return any(path.is_relative_to(root) for root in _SERVER_ENV_ROOTS)
+
+
+def _strip_server_path(path: str) -> str:
+    entries = (p for p in path.split(os.pathsep) if p and not _in_server_env(p))
+    return os.pathsep.join(entries)
+
+
+def strip_server_activation(env: Mapping[str, str]) -> dict[str, str]:
+    """Copy of *env* without the server's own pixi/conda activation.
+
+    Drops every ``PIXI_*`` and ``CONDA_*`` key and every PATH entry under the
+    server's env roots, so a repo's hook (``pixi run``) is not steered to the
+    server's manifest or tools. Not re-pointed at the repo's env.
+    """
+    stripped = {
+        k: v for k, v in env.items() if not k.startswith(_ACTIVATION_VAR_PREFIXES)
+    }
+    if "PATH" in stripped:
+        stripped["PATH"] = _strip_server_path(stripped["PATH"])
+    return stripped
+
+
 def hook_path_env(prefixes: list[str], path: str | None = None) -> dict[str, str]:
     """``{"PATH": ...}`` with *prefixes* in front of *path* (default: the current
-    PATH); ``{}`` if there are no prefixes."""
+    PATH) minus the server's own env dirs; ``{}`` if there are no prefixes."""
     if not prefixes:
         return {}
-    original = os.environ.get("PATH", "") if path is None else path
+    original = _strip_server_path(os.environ.get("PATH", "") if path is None else path)
     entries = [*prefixes, *(p for p in original.split(os.pathsep) if p)]
     return {"PATH": os.pathsep.join(_dedupe(entries))}
 
