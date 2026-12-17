@@ -27,6 +27,7 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI
 
+from ..server_metadata import __version__
 from .http_routes import register_endpoints
 from .http_session_manager import HTTPSessionManager
 from .security import APIKeyMiddleware, LocalhostOnlyMiddleware
@@ -123,7 +124,7 @@ class HTTPGitServer:
         self.app = FastAPI(
             title="MCP Git HTTP Server",
             description="HTTP transport for MCP Git operations",
-            version="1.0.0",
+            version=__version__,
             lifespan=lifespan,
         )
 

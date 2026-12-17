@@ -15,6 +15,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from ..repository_binding import RemoteContaminationError, RepositoryBindingError
+from ..server_metadata import __version__
 from .http_rpc_responses import invalid_params, rpc_error, rpc_result
 from .http_tool_call import ToolCallHandler
 from .http_tool_catalog import PROTOCOL_VERSION, TOOLS_LIST
@@ -117,7 +118,7 @@ class MCPRequestHandler:
             {
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {"tools": {"listChanged": True}},
-                "serverInfo": {"name": "mcp-git", "version": "1.0.0"},
+                "serverInfo": {"name": "mcp-git", "version": __version__},
             },
         )
         response.headers["MCP-Session-Id"] = new_session_id
