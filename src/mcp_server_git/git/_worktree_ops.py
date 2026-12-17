@@ -6,7 +6,17 @@ from ._operand_guard import option_like
 from ._ref_validation import DANGEROUS_CHARS
 from .error_text import clean_git_error_text
 
-__all__ = ["git_worktree_remove"]
+__all__ = ["git_worktree_remove", "git_worktree_move"]
+
+_NOT_A_WORKTREE = "is not a working tree"
+_WORKTREE_HINT = (
+    " (hint: repo_path must be a worktree of the same repository as worktree_path)"
+)
+
+
+def _with_worktree_hint(stderr: str) -> str:
+    """Append a hint when git says repo_path is the wrong repository."""
+    return stderr + _WORKTREE_HINT if _NOT_A_WORKTREE in stderr else stderr
 
 
 def git_worktree_remove(
@@ -28,7 +38,38 @@ def git_worktree_remove(
         return f"✅ Removed worktree: {worktree_path}"
 
     except GitCommandError as e:
-        stderr = clean_git_error_text(e.stderr, "stderr")
+        stderr = _with_worktree_hint(clean_git_error_text(e.stderr, "stderr"))
         return fail(f"❌ Failed to remove worktree: {stderr}")
     except Exception as e:
         return fail(f"❌ Error removing worktree: {str(e)}")
+
+
+def git_worktree_move(
+    repo: Repo,
+    worktree_path: str,
+    new_path: str,
+    force: bool = False,
+) -> str:
+    """Move a linked worktree to a new path (``git worktree move``).
+
+    force=True passes ``--force`` twice, which git requires to move a locked
+    worktree.
+    """
+    for path in (worktree_path, new_path):
+        if DANGEROUS_CHARS.search(path) or option_like(path):
+            return fail(f"❌ Invalid characters in worktree path: '{path}'")
+
+    try:
+        args = ["move"]
+        if force:
+            args.extend(["--force", "--force"])
+        args.extend(["--", worktree_path, new_path])
+
+        repo.git.worktree(*args)
+        return f"✅ Moved worktree: {worktree_path} → {new_path}"
+
+    except GitCommandError as e:
+        stderr = _with_worktree_hint(clean_git_error_text(e.stderr, "stderr"))
+        return fail(f"❌ Failed to move worktree: {stderr}")
+    except Exception as e:
+        return fail(f"❌ Error moving worktree: {str(e)}")

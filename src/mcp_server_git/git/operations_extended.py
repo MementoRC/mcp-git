@@ -20,7 +20,7 @@ from ._worktree_dwim import (
     remote_tracking_ref,
     verify_worktree_head,
 )
-from ._worktree_ops import git_worktree_remove
+from ._worktree_ops import git_worktree_move, git_worktree_remove
 from .error_text import clean_git_error_text
 from .merge_parse import (
     parse_merge_tree_output,
@@ -36,6 +36,7 @@ __all__ = [
     "git_branch_delete",
     "git_worktree_list",
     "git_worktree_remove",
+    "git_worktree_move",
     "git_worktree_add",
     "git_merge_tree",
     "git_rm",

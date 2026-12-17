@@ -20,6 +20,7 @@ from ..git.models_signature import GitVerifyCommit
 from .interface import ToolDefinition
 from .registry_git_filter import filter_tool_definitions
 from .registry_git_maintenance import maintenance_tool_definitions
+from .registry_git_worktree import worktree_tool_definitions
 
 
 def bundle_tool_definitions(wrap_repo_op: Callable[..., Any]) -> list[ToolDefinition]:
@@ -27,6 +28,7 @@ def bundle_tool_definitions(wrap_repo_op: Callable[..., Any]) -> list[ToolDefini
     return [
         *filter_tool_definitions(wrap_repo_op),
         *maintenance_tool_definitions(wrap_repo_op),
+        *worktree_tool_definitions(wrap_repo_op),
         ToolDefinition(
             name="git_verify_commit",
             implementation=wrap_repo_op(git_verify_commit),

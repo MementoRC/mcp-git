@@ -37,6 +37,7 @@ from mcp_server_git.git.models import GitFetch, GitPull, GitRemoteAdd, GitRemote
 from mcp_server_git.git.operations_extended import (
     git_restore,
     git_worktree_add,
+    git_worktree_move,
     git_worktree_remove,
 )
 from mcp_server_git.utils.git_import import Repo
@@ -277,6 +278,8 @@ def test_git_worktree_add_refuses_option_like_operands_when_repo_clean(pair, tmp
         git_worktree_add(repo, str(tmp_path / "wt"), commit_ish="--x")
     )
     assert "Invalid" in str(git_worktree_remove(repo, "--force"))
+    assert "Invalid" in str(git_worktree_move(repo, "--force", str(tmp_path / "wt")))
+    assert "Invalid" in str(git_worktree_move(repo, str(tmp_path / "wt"), "-x"))
 
 
 def test_git_submodule_add_and_update_refuse_option_like_operands_when_repo_clean(pair):
