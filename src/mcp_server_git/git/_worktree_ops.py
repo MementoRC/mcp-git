@@ -16,9 +16,16 @@ _WORKTREE_HINT = (
 )
 
 
-def _with_worktree_hint(stderr: str) -> str:
-    """Append a hint when git says repo_path is the wrong repository."""
-    return stderr + _WORKTREE_HINT if _NOT_A_WORKTREE in stderr else stderr
+def _with_worktree_hint(stderr: str, *paths: str) -> str:
+    """Append a hint when git says repo_path is the wrong repository.
+
+    The caller's own paths are blanked first so a path that merely contains the
+    phrase cannot trigger the hint on an unrelated failure.
+    """
+    probe = stderr
+    for path in paths:
+        probe = probe.replace(path, "")
+    return stderr + _WORKTREE_HINT if _NOT_A_WORKTREE in probe else stderr
 
 
 def _final_move_path(worktree_path: str, new_path: str) -> str:
@@ -47,7 +54,8 @@ def git_worktree_remove(
         return f"✅ Removed worktree: {worktree_path}"
 
     except GitCommandError as e:
-        stderr = _with_worktree_hint(clean_git_error_text(e.stderr, "stderr"))
+        stderr = clean_git_error_text(e.stderr, "stderr")
+        stderr = _with_worktree_hint(stderr, worktree_path)
         return fail(f"❌ Failed to remove worktree: {stderr}")
     except Exception as e:
         return fail(f"❌ Error removing worktree: {str(e)}")
@@ -79,7 +87,8 @@ def git_worktree_move(
         return f"✅ Moved worktree: {worktree_path} → {final_path}"
 
     except GitCommandError as e:
-        stderr = _with_worktree_hint(clean_git_error_text(e.stderr, "stderr"))
+        stderr = clean_git_error_text(e.stderr, "stderr")
+        stderr = _with_worktree_hint(stderr, worktree_path, new_path)
         return fail(f"❌ Failed to move worktree: {stderr}")
     except Exception as e:
         return fail(f"❌ Error moving worktree: {str(e)}")

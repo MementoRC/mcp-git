@@ -178,6 +178,19 @@ def test_git_worktree_remove_adds_hint_when_repo_path_is_unrelated_repo(
     assert linked.is_dir()
 
 
+def test_git_worktree_move_omits_hint_when_path_contains_phrase_and_worktree_locked(
+    repo: Repo, tmp_path: Path
+):
+    wt = tmp_path / "is not a working tree"
+    repo.git.worktree("add", "-b", "odd", str(wt))
+    repo.git.worktree("lock", str(wt))
+
+    result = git_worktree_move(repo, str(wt), str(tmp_path / "moved"))
+
+    assert "❌" in str(result)
+    assert _HINT not in str(result)
+
+
 def test_git_worktree_move_omits_hint_when_failure_unrelated_to_repo(
     repo: Repo, linked: Path, tmp_path: Path
 ):
