@@ -9,6 +9,7 @@ import os
 from collections.abc import Iterable
 from pathlib import Path
 
+from ..utils.tool_failure import ToolFailure
 from .hook_failure import (
     is_missing_tool_failure,
     missing_tool_failure,
@@ -19,6 +20,7 @@ __all__ = [
     "HOOK_PATH_ENV",
     "HOOK_PIXI_ENV",
     "hook_env",
+    "hook_missing_tool",
     "hook_path_env",
     "hook_path_prefixes",
     "is_missing_tool_failure",
@@ -148,3 +150,11 @@ def hook_path_env(prefixes: list[str], path: str | None = None) -> dict[str, str
     original = os.environ.get("PATH", "") if path is None else path
     entries = [*prefixes, *(p for p in original.split(os.pathsep) if p)]
     return {"PATH": os.pathsep.join(_dedupe(entries))}
+
+
+def hook_missing_tool(working_dir: str | Path, error_text: str) -> ToolFailure | None:
+    """HOOK_ENV_MISSING_TOOL failure when a hook's *error_text* names a missing
+    tool, else None (the caller renders its own failure)."""
+    if not is_missing_tool_failure(error_text):
+        return None
+    return missing_tool_failure(error_text, repo_hook_prefixes(working_dir))
