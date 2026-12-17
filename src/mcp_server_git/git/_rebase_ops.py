@@ -1,28 +1,23 @@
 """Rebase, merge, cherry-pick, abort, and continue operations for MCP Git Server."""
 
 import logging
-import subprocess
 
-from ..identity.env_policy import build_child_env
 from ..identity.refusal import PROTECTED_PATH_REFUSED, IdentityRefused
-from ..identity.ssh_signing import ssh_signing_format
 from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import ToolFailure, fail
 from ._commit_ops import signing_enforced
-from ._gate_git_version import require_gate_git
+from ._continue_ops import git_abort, git_continue
 from ._gpg import resolve_gpg_key
 from ._incoming_paths import (
-    DIR_RENAMES,
     cherry_pick_paths,
     expand_pick_spec,
     rebase_paths,
     resolve_commit,
     run_replaying,
-    sequencer_todo_paths,
 )
 from ._merge_cmd import git_merge
-from ._protected_paths import current_branch_name, gated_call, staged_paths
-from ._rebase_postcheck import continue_guarded, pick_guarded, replay_guarded
+from ._protected_paths import current_branch_name, gated_call
+from ._rebase_postcheck import pick_guarded, replay_guarded
 from .error_text import clean_git_error_text
 
 logger = logging.getLogger(__name__)
@@ -371,139 +366,3 @@ def git_cherry_pick(
             return fail(f"❌ Cherry-pick failed: {error_text}")
     except Exception as e:
         return fail(f"❌ Cherry-pick error: {str(e)}")
-
-
-def git_abort(repo: Repo, operation: str) -> str:
-    """Abort ongoing operations (rebase, merge, cherry-pick)"""
-    try:
-        valid_operations = ["rebase", "merge", "cherry-pick"]
-        if operation not in valid_operations:
-            return fail(
-                f"❌ Invalid operation '{operation}'. Valid operations: {', '.join(valid_operations)}"
-            )
-
-        # Perform abort using the same pattern as other operations
-        if operation == "rebase":
-            repo.git.rebase("--abort")
-        elif operation == "merge":
-            repo.git.merge("--abort")
-        elif operation == "cherry-pick":
-            repo.git.cherry_pick("--abort")
-
-        return f"✅ Successfully aborted {operation}"
-
-    except GitCommandError as e:
-        return fail(
-            f"❌ Abort {operation} failed: {clean_git_error_text(e.stderr, 'stderr')}"
-        )
-    except Exception as e:
-        return fail(f"❌ Abort error: {str(e)}")
-
-
-def _describe_continue_failure(
-    result: subprocess.CompletedProcess[str], operation: str
-) -> str:
-    """Translate a failed `git <operation> --continue` into a helpful message."""
-    # Failed - return stderr which contains the error message
-    error_output = result.stderr.strip()
-    if not error_output:
-        error_output = result.stdout.strip()
-
-    # Provide helpful error messages based on common scenarios
-    if (
-        "No rebase in progress" in error_output
-        or "no merge in progress" in error_output
-        or "no cherry-pick in progress" in error_output
-    ):
-        return fail(f"❌ No {operation} in progress to continue")
-    elif "conflicts" in error_output.lower():
-        return fail(
-            f"❌ Unresolved conflicts remain. Resolve conflicts before continuing {operation}"
-        )
-    elif "nothing to commit" in error_output.lower():
-        return fail(
-            f"❌ No changes to commit. Add changes before continuing {operation}"
-        )
-    else:
-        return fail(f"❌ Continue {operation} failed: {error_output}")
-
-
-def _continue_paths(repo: Repo, operation: str) -> list[str]:
-    """Staged paths, plus the commits a rebase/cherry-pick still has to replay."""
-    require_gate_git(repo, operation=f"{operation} --continue")
-    try:
-        paths = staged_paths(repo, strict=True)
-    except GitCommandError as exc:
-        raise IdentityRefused(
-            PROTECTED_PATH_REFUSED,
-            None,
-            None,
-            "staged paths could not be determined "
-            f"({clean_git_error_text(exc.stderr, 'stderr')}); refusing (fail closed)",
-        ) from exc
-    if operation != "merge":
-        paths += sequencer_todo_paths(repo, operation)
-    return paths
-
-
-def _run_continue(repo: Repo, operation: str) -> str:
-    # Use subprocess for all continue operations to ensure reliable execution
-    # This avoids GitPython's interactive operation handling issues
-    result = subprocess.run(
-        ["git", *DIR_RENAMES, operation, "--continue"],
-        cwd=repo.working_dir,
-        capture_output=True,
-        text=True,
-        timeout=60,  # 60 second timeout for continue operations
-        # Headless server has no editor; "true" accepts the prepared message as-is
-        env=build_child_env(
-            signing=ssh_signing_format(repo.working_dir),
-            extra={"GIT_EDITOR": "true"},
-        ),
-    )
-
-    if result.returncode == 0:
-        # Success - combine stdout and stderr for complete output
-        output = (result.stdout + result.stderr).strip()
-        success_msg = f"✅ Successfully continued {operation}"
-        if output:
-            success_msg += f"\n{output}"
-        return success_msg
-    return _describe_continue_failure(result, operation)
-
-
-def _continue_run(repo: Repo, operation: str) -> str:
-    """Continue; a finished rebase is then checked against the pre-rebase tip."""
-    if operation != "rebase":
-        return _run_continue(repo, operation)
-    return continue_guarded(repo, lambda: _run_continue(repo, operation))
-
-
-def git_continue(repo: Repo, operation: str) -> str:
-    """Continue operations after resolving conflicts
-
-    Uses subprocess instead of GitPython for interactive operations to avoid
-    MCP client timeout issues (issue #97). GitPython's handling of interactive
-    git operations can trigger client-side AbortError (-32001).
-    """
-    try:
-        valid_operations = ["rebase", "merge", "cherry-pick"]
-        if operation not in valid_operations:
-            return fail(
-                f"❌ Invalid operation '{operation}'. Valid operations: {', '.join(valid_operations)}"
-            )
-
-        return gated_call(
-            repo,
-            lambda: _continue_paths(repo, operation),
-            lambda: _continue_run(repo, operation),
-        )
-
-    except subprocess.TimeoutExpired:
-        return fail(f"❌ {operation} continue operation timed out after 60 seconds")
-    except GitCommandError as e:
-        return fail(
-            f"❌ Continue {operation} failed: {clean_git_error_text(e.stderr, 'stderr')}"
-        )
-    except Exception as e:
-        return fail(f"❌ Continue error: {str(e)}")
