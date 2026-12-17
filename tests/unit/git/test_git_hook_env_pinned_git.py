@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from mcp_server_git.git._commit_ops import git_commit
+from mcp_server_git.git._continue_ops import git_continue
 from mcp_server_git.git._git_exe import git_executable, pin_git_argv
 from mcp_server_git.git._push_ops import git_push
 from mcp_server_git.git.hook_env import (
@@ -12,7 +13,7 @@ from mcp_server_git.git.hook_env import (
     HOOK_PIXI_ENV,
     hook_path_prefixes,
 )
-from mcp_server_git.utils.git_import import Repo
+from mcp_server_git.utils.git_import import GitCommandError, Repo
 from mcp_server_git.utils.tool_failure import ToolFailure
 
 
@@ -73,6 +74,32 @@ def test_git_push_uses_real_git_when_repo_env_has_fake_git(
     assert "Successfully pushed" in result
     assert not marker.exists()
     assert "feat-x" in [h.name for h in bare.heads]
+
+
+def test_git_continue_uses_real_git_when_repo_env_has_fake_git(real_repo: Repo, marker):
+    root = Path(real_repo.working_dir)
+    (root / "f.txt").write_text("base\n")
+    real_repo.index.add(["f.txt"])
+    real_repo.index.commit("base")
+    real_repo.git.checkout("-b", "feat")
+    (root / "f.txt").write_text("feat\n")
+    real_repo.index.add(["f.txt"])
+    real_repo.index.commit("feat change")
+    real_repo.git.checkout("main")
+    (root / "f.txt").write_text("main\n")
+    real_repo.index.add(["f.txt"])
+    real_repo.index.commit("main change")
+    with pytest.raises(GitCommandError):
+        real_repo.git.merge("feat", "--no-ff")
+    (root / "f.txt").write_text("resolved\n")
+    real_repo.git.add("f.txt")
+    _plant_fake_git(root, marker)
+
+    result = git_continue(real_repo, "merge")
+
+    assert not isinstance(result, ToolFailure), result
+    assert "Successfully continued merge" in result
+    assert not marker.exists()
 
 
 def test_git_executable_ignores_fake_git_when_hook_path_is_prefixed(

@@ -14,6 +14,7 @@ from ._transport_auth import (
     transport_env,
 )
 from .error_text import clean_git_error_text
+from .hook_env import hook_missing_tool
 
 __all__ = [
     "git_clone",
@@ -64,6 +65,8 @@ def git_pull(
         error_text = clean_git_error_text(e.stderr, "stderr")
         if "Authentication failed" in error_text:
             return fail(f"❌ Authentication failed. Check credentials for {remote}")
+        elif missing := hook_missing_tool(repo.working_dir, error_text):
+            return missing
         elif "merge conflict" in error_text.lower():
             return fail(
                 "❌ Pull failed due to merge conflicts. Resolve conflicts and retry"

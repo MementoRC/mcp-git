@@ -7,6 +7,7 @@ from ..utils.git_import import GitCommandError, Repo
 from ..utils.tool_failure import fail
 from ._gate_git_version import require_gate_git
 from ._git_env import git_env
+from ._git_exe import pin_git_argv
 from ._incoming_paths import DIR_RENAMES, sequencer_todo_paths
 from ._protected_paths import gated_call, staged_paths
 from ._rebase_postcheck import continue_guarded
@@ -97,8 +98,10 @@ def _run_continue(repo: Repo, operation: str) -> str:
     # Use subprocess for all continue operations to ensure reliable execution
     # This avoids GitPython's interactive operation handling issues
     argv = ["git", *DIR_RENAMES, operation, "--continue"]
+    # The env's PATH carries repo-controlled hook prefixes: launch the absolute
+    # git of the server's own PATH, never a bare ``git`` looked up on them (#388).
     result = subprocess.run(
-        argv,
+        pin_git_argv(argv),
         cwd=repo.working_dir,
         capture_output=True,
         text=True,

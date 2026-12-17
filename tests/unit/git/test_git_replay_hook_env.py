@@ -9,6 +9,7 @@ import pytest
 from mcp_server_git.git._continue_ops import git_continue
 from mcp_server_git.git._git_env import git_env
 from mcp_server_git.git._rebase_ops import git_cherry_pick, git_merge, git_rebase
+from mcp_server_git.git._remote_ops import git_pull
 from mcp_server_git.git.hook_env import HOOK_PATH_ENV, HOOK_PIXI_ENV
 from mcp_server_git.utils.git_import import Repo
 from mcp_server_git.utils.tool_failure import ToolFailure
@@ -193,6 +194,24 @@ def test_git_continue_reports_hook_env_missing_tool_when_env_dir_removed(
     shutil.rmtree(Path(hooked_repo.working_dir) / ".pixi")
 
     result = git_continue(hooked_repo, operation)
+
+    assert isinstance(result, ToolFailure)
+    assert "HOOK_ENV_MISSING_TOOL" in result
+
+
+def test_git_pull_reports_hook_env_missing_tool_when_env_dir_removed(
+    hooked_repo, tmp_path
+):
+    upstream = hooked_repo.clone(tmp_path / "upstream")
+    _commit_file(upstream, "u.txt", "up\n", "upstream change")
+    hooked_repo.create_remote("origin", upstream.working_dir)
+    hooked_repo.git.fetch("origin")
+    hooked_repo.git.config("pull.rebase", "false")
+    _commit_file(hooked_repo, "local.txt", "local\n", "local change")
+    _install_hooks(hooked_repo, "pre-merge-commit")
+    shutil.rmtree(Path(hooked_repo.working_dir) / ".pixi")
+
+    result = git_pull(hooked_repo, "origin", "main")
 
     assert isinstance(result, ToolFailure)
     assert "HOOK_ENV_MISSING_TOOL" in result
