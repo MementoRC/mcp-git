@@ -20,6 +20,7 @@ from ._worktree_dwim import (
     remote_tracking_ref,
     verify_worktree_head,
 )
+from ._worktree_ops import git_worktree_move, git_worktree_remove
 from .error_text import clean_git_error_text
 from .merge_parse import (
     parse_merge_tree_output,
@@ -35,6 +36,7 @@ __all__ = [
     "git_branch_delete",
     "git_worktree_list",
     "git_worktree_remove",
+    "git_worktree_move",
     "git_worktree_add",
     "git_merge_tree",
     "git_rm",
@@ -208,31 +210,6 @@ def git_worktree_list(repo: Repo) -> str:
         return fail(f"❌ Failed to list worktrees: {stderr}")
     except Exception as e:
         return fail(f"❌ Error listing worktrees: {str(e)}")
-
-
-def git_worktree_remove(
-    repo: Repo,
-    worktree_path: str,
-    force: bool = False,
-) -> str:
-    """Remove a worktree."""
-    if DANGEROUS_CHARS.search(worktree_path) or option_like(worktree_path):
-        return fail(f"❌ Invalid characters in worktree path: '{worktree_path}'")
-
-    try:
-        args = ["remove"]
-        if force:
-            args.append("--force")
-        args.append(worktree_path)
-
-        repo.git.worktree(*args)
-        return f"✅ Removed worktree: {worktree_path}"
-
-    except GitCommandError as e:
-        stderr = _clean_git_error_text(e.stderr, "stderr")
-        return fail(f"❌ Failed to remove worktree: {stderr}")
-    except Exception as e:
-        return fail(f"❌ Error removing worktree: {str(e)}")
 
 
 def _validate_worktree_add(
