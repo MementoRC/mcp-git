@@ -9,7 +9,7 @@ from mcp_server_git.git import hook_env
 from mcp_server_git.git._commit_ops import git_commit
 from mcp_server_git.git._git_exe import git_executable
 from mcp_server_git.git._push_ops import git_push
-from mcp_server_git.git._rebase_ops import git_merge
+from mcp_server_git.git._rebase_ops import git_merge, git_rebase
 from mcp_server_git.git.hook_env import (
     HOOK_PATH_ENV,
     HOOK_PIXI_ENV,
@@ -116,6 +116,69 @@ def test_git_merge_hook_env_has_no_server_activation_when_server_is_pixi_activat
 
     assert not isinstance(result, ToolFailure), result
     _assert_clean(_seen(dump), root)
+
+
+def test_git_rebase_hook_env_has_no_server_activation_when_server_is_pixi_activated(
+    real_repo, signing_not_enforced, dump
+):
+    root = _prepare(real_repo, "pre-rebase", dump)
+    real_repo.git.checkout("-b", "feat")
+    (root / "g.txt").write_text("feat\n")
+    real_repo.index.add(["g.txt"])
+    real_repo.index.commit("feat change")
+    real_repo.git.checkout("main")
+    (root / "h.txt").write_text("main\n")
+    real_repo.index.add(["h.txt"])
+    real_repo.index.commit("main change")
+    real_repo.git.checkout("feat")
+
+    result = git_rebase(real_repo, "main")
+
+    assert "rror" not in str(result)[:80], result
+    _assert_clean(_seen(dump), root)
+
+
+def test_strip_server_activation_keeps_system_path_when_conda_prefix_is_usr(
+    monkeypatch,
+):
+    monkeypatch.setenv("CONDA_PREFIX", "/usr")
+    monkeypatch.setattr(hook_env, "_SERVER_ENV_ROOTS", ())
+    path = os.pathsep.join(["/usr/bin", "/usr/local/bin"])
+
+    assert strip_server_activation({"PATH": path}) == {"PATH": path}
+
+
+def test_strip_server_activation_drops_stacked_conda_parent_prefixes(
+    monkeypatch, tmp_path
+):
+    parent = tmp_path / "base"
+    monkeypatch.setenv("CONDA_PREFIX_1", str(parent))
+    path = os.pathsep.join([str(parent / "bin"), "/usr/bin"])
+
+    assert strip_server_activation({"PATH": path}) == {"PATH": "/usr/bin"}
+
+
+def test_strip_server_activation_drops_roots_set_after_import_when_dotenv_loaded(
+    monkeypatch, tmp_path
+):
+    late = tmp_path / "late-env"
+    monkeypatch.setenv("CONDA_PREFIX", str(late))
+    path = os.pathsep.join([str(late / "bin"), "/usr/bin"])
+
+    assert strip_server_activation({"PATH": path}) == {"PATH": "/usr/bin"}
+
+
+def test_strip_server_activation_drops_symlinked_alias_of_server_env(
+    monkeypatch, tmp_path
+):
+    real = tmp_path / "env"
+    (real / "bin").mkdir(parents=True)
+    alias = tmp_path / "alias"
+    alias.symlink_to(real, target_is_directory=True)
+    monkeypatch.setattr(hook_env, "_SERVER_ENV_ROOTS", (real,))
+    path = os.pathsep.join([str(alias / "bin"), "/usr/bin"])
+
+    assert strip_server_activation({"PATH": path}) == {"PATH": "/usr/bin"}
 
 
 def test_strip_server_activation_drops_activation_vars_and_server_path_entries():

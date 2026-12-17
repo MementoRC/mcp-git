@@ -6,6 +6,7 @@ only already-installed env directories are used.
 """
 
 import os
+import re
 import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -145,33 +146,58 @@ def repo_hook_prefixes(working_dir: str | Path) -> list[str]:
     return hook_path_prefixes(working_dir, main_worktree_root(working_dir))
 
 
+_SYSTEM_PREFIXES = frozenset(
+    Path(p) for p in ("/", "/usr", "/usr/local", "/bin", "/sbin", "/lib", "/lib64")
+)
+_STACKED_CONDA_PREFIX = re.compile(r"CONDA_PREFIX_\d+")
+
+
+def _is_env_root(prefix: Path) -> bool:
+    return (prefix / "conda-meta").is_dir() or (prefix / "pyvenv.cfg").is_file()
+
+
 def _detect_server_env_roots() -> tuple[Path, ...]:
     """Env roots of the running server: its conda/pixi/venv prefix, ``CONDA_PREFIX``
-    and ``$PIXI_PROJECT_ROOT/.pixi/envs``. A system prefix (``/usr``) is no env."""
+    (and stacked ``CONDA_PREFIX_<n>`` parents) and ``$PIXI_PROJECT_ROOT/.pixi/envs``.
+    A system prefix (``/usr``) is no env, whichever variable names it."""
     roots: list[Path] = []
-    prefix = Path(sys.prefix)
-    if (prefix / "conda-meta").is_dir() or (prefix / "pyvenv.cfg").is_file():
-        roots.append(prefix)
-    conda = os.environ.get("CONDA_PREFIX")
-    if conda:
-        roots.append(Path(conda))
+    if _is_env_root(Path(sys.prefix)):
+        roots.append(Path(sys.prefix))
+    for key in (
+        "CONDA_PREFIX",
+        *sorted(filter(_STACKED_CONDA_PREFIX.fullmatch, os.environ)),
+    ):
+        if os.environ.get(key):
+            roots.append(Path(os.environ[key]))
     project = os.environ.get("PIXI_PROJECT_ROOT")
     if project:
         roots.append(Path(project) / ".pixi" / "envs")
-    return tuple(dict.fromkeys(roots))
+    kept = (Path(os.path.normpath(r)) for r in roots)
+    return tuple(dict.fromkeys(r for r in kept if r not in _SYSTEM_PREFIXES))
 
 
-# Captured when the server starts: later PATH/env edits must not move it.
+# Captured when the server starts: later edits of the *child* env must not move
+# it. Roots from variables set after import (dotenv) are added at call time.
 _SERVER_ENV_ROOTS = _detect_server_env_roots()
 
 
-def _in_server_env(entry: str) -> bool:
-    path = Path(os.path.normpath(entry))
-    return any(path.is_relative_to(root) for root in _SERVER_ENV_ROOTS)
+def _server_env_roots() -> tuple[Path, ...]:
+    """Import-time roots plus roots visible now, each also by its real path."""
+    roots = [*_SERVER_ENV_ROOTS, *_detect_server_env_roots()]
+    real = (Path(os.path.realpath(r)) for r in roots)
+    both = [*roots, *(r for r in real if r not in _SYSTEM_PREFIXES)]
+    return tuple(dict.fromkeys(both))
+
+
+def _in_server_env(entry: str, roots: tuple[Path, ...]) -> bool:
+    """True when *entry* lies under a root, by name or through symlinks."""
+    names = (Path(os.path.normpath(entry)), Path(os.path.realpath(entry)))
+    return any(n.is_relative_to(root) for n in names for root in roots)
 
 
 def _strip_server_path(path: str) -> str:
-    entries = (p for p in path.split(os.pathsep) if p and not _in_server_env(p))
+    roots = _server_env_roots()
+    entries = (p for p in path.split(os.pathsep) if p and not _in_server_env(p, roots))
     return os.pathsep.join(entries)
 
 
