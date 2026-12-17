@@ -15,6 +15,7 @@ from unittest.mock import ANY, Mock, patch
 
 import pytest
 
+from mcp_server_git.git._git_exe import git_executable
 from mcp_server_git.git.operations import git_continue
 
 
@@ -40,7 +41,13 @@ class TestGitContinueSubprocessFix:
         # Assert
         assert "✅ Successfully continued rebase" in result
         mock_subprocess.assert_called_once_with(
-            ["git", "-c", "merge.directoryRenames=conflict", "rebase", "--continue"],
+            [
+                git_executable(),
+                "-c",
+                "merge.directoryRenames=conflict",
+                "rebase",
+                "--continue",
+            ],
             cwd="/test/repo",
             capture_output=True,
             text=True,
@@ -68,7 +75,13 @@ class TestGitContinueSubprocessFix:
         # Assert
         assert "✅ Successfully continued merge" in result
         mock_subprocess.assert_called_once_with(
-            ["git", "-c", "merge.directoryRenames=conflict", "merge", "--continue"],
+            [
+                git_executable(),
+                "-c",
+                "merge.directoryRenames=conflict",
+                "merge",
+                "--continue",
+            ],
             cwd="/test/repo",
             capture_output=True,
             text=True,
@@ -97,7 +110,7 @@ class TestGitContinueSubprocessFix:
         assert "✅ Successfully continued cherry-pick" in result
         mock_subprocess.assert_called_once_with(
             [
-                "git",
+                git_executable(),
                 "-c",
                 "merge.directoryRenames=conflict",
                 "cherry-pick",
