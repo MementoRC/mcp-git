@@ -6,6 +6,7 @@ Every request goes through ``GitHubClient`` (so ``check_rest`` and
 never a response body or a token.
 """
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ __all__ = ["OracleApi", "OracleApiError", "PullRequest", "open_api"]
 
 _PAGE = 100
 _MAX_PAGES = 30
+_TIMEOUT_S = 30
 
 
 class OracleApiError(Exception):
@@ -52,13 +54,18 @@ class OracleApi:
     async def list_check_runs(self, head_sha: str) -> list[dict[str, Any]]:
         return await self._paged(f"commits/{head_sha}/check-runs", "check_runs")
 
-    async def _json(self, method: str, path: str, ok: int, **kwargs: Any) -> Any:
+    async def _json(
+        self, method: str, path: str, ok: int, *, body: bool = True, **kwargs: Any
+    ) -> Any:
         try:
             url = f"{self._root}/{path}" if path else self._root
-            response = await getattr(self._client, method)(url, **kwargs)
-            if response.status != ok:
-                raise OracleApiError(f"{method.upper()} {path}: HTTP {response.status}")
-            return await response.json(content_type=None)
+            async with asyncio.timeout(_TIMEOUT_S):
+                response = await getattr(self._client, method)(url, **kwargs)
+                if response.status != ok:
+                    raise OracleApiError(
+                        f"{method.upper()} {path}: HTTP {response.status}"
+                    )
+                return await response.json(content_type=None) if body else None
         except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
             raise OracleApiError(
                 f"{method.upper()} {path}: {type(exc).__name__}"
@@ -75,10 +82,15 @@ class OracleApi:
         except (KeyError, TypeError):
             raise OracleApiError(f"pulls/{number}: unexpected payload") from None
 
-    async def _paged(self, path: str, key: str | None = None) -> list[dict[str, Any]]:
+    async def _paged(
+        self,
+        path: str,
+        key: str | None = None,
+        extra: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
         for page in range(1, _MAX_PAGES + 1):
-            query = {"per_page": _PAGE, "page": page}
+            query = {**(extra or {}), "per_page": _PAGE, "page": page}
             data = await self._json("get", path, 200, params=query)
             chunk = data.get(key) if key and isinstance(data, dict) else data
             if not isinstance(chunk, list):
@@ -92,7 +104,7 @@ class OracleApi:
         return await self._paged(f"pulls/{number}/reviews")
 
     async def get_branch_rules(self, base: str) -> list[dict[str, Any]]:
-        return await self._paged(f"rules/branches/{quote(base, safe='/')}")
+        return await self._paged(f"rules/branches/{quote(base, safe='')}")
 
     async def get_ruleset(self, ruleset_id: int) -> dict[str, Any]:
         data = await self._json("get", f"rulesets/{ruleset_id}", 200)
@@ -122,16 +134,10 @@ class OracleApi:
         self, workflow: str, head_sha: str
     ) -> list[dict[str, Any]]:
         path = f"actions/workflows/{quote(workflow, safe='')}/runs"
-        data = await self._json(
-            "get", path, 200, params={"head_sha": head_sha, "per_page": _PAGE}
-        )
-        runs = data.get("workflow_runs") if isinstance(data, dict) else None
-        if not isinstance(runs, list):
-            raise OracleApiError(f"{path}: unexpected payload")
-        return runs
+        return await self._paged(path, "workflow_runs", {"head_sha": head_sha})
 
     async def rerun_workflow_run(self, run_id: int) -> None:
-        await self._json("post", f"actions/runs/{run_id}/rerun", 201)
+        await self._json("post", f"actions/runs/{run_id}/rerun", 201, body=False)
 
 
 @asynccontextmanager

@@ -63,6 +63,7 @@ class FakeGitHub:
         self.bases = ["main"]
         self.owner_type = "User"
         self.check_runs: list[dict[str, Any]] = []
+        self.remember_posts = False
         self.pr_status = 200
         self.mint_status = 201
         self.pr_reads = 0
@@ -104,15 +105,26 @@ class FakeGitHub:
         return web.json_response(found)
 
     async def check_run(self, request: web.Request) -> web.Response:
-        self.posts.append(("check-run", await request.json()))
+        body = await request.json()
+        self.posts.append(("check-run", body))
+        if self.remember_posts:
+            done = {
+                "status": "completed",
+                "conclusion": "success",
+                "app": {"id": 6065931},
+            }
+            self.check_runs.append({"name": body["name"], **done})
         return web.json_response({"id": 1}, status=201)
 
     async def workflow_runs(self, request: web.Request) -> web.Response:
-        return web.json_response({"workflow_runs": self.runs})
+        q = request.query
+        size, page = int(q.get("per_page", 30)), int(q.get("page", 1))
+        window = self.runs[(page - 1) * size : page * size]
+        return web.json_response({"workflow_runs": window})
 
     async def rerun(self, request: web.Request) -> web.Response:
         self.posts.append(("rerun", {"run_id": int(request.match_info["i"])}))
-        return web.Response(status=201, text="{}", content_type="application/json")
+        return web.Response(status=201)  # real GitHub answers with no body
 
     async def mint(self, request: web.Request) -> web.Response:
         self.mint_bodies.append(await request.json())

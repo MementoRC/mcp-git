@@ -111,7 +111,12 @@ def _parse_repo(entry: object) -> OracleRepo:
 def _parse_repos(raw: object) -> tuple[OracleRepo, ...]:
     if not isinstance(raw, list):
         raise OracleConfigError("oracle config: repos must be an array of tables")
-    return tuple(_parse_repo(entry) for entry in raw)
+    repos = tuple(_parse_repo(entry) for entry in raw)
+    slugs = [r.slug.lower() for r in repos]
+    duplicates = sorted({s for s in slugs if slugs.count(s) > 1})
+    if duplicates:
+        raise OracleConfigError(f"oracle config: duplicate repo slug(s): {duplicates}")
+    return repos
 
 
 def _parse(data: dict[str, Any]) -> OracleConfig:

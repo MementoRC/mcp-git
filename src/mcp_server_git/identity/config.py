@@ -285,7 +285,10 @@ def require_private_key(name: str, key_file: Path) -> None:
 def _strict_key_fd(name: str, key_file: Path) -> int:
     """Open *key_file* (no symlink) and vet that same descriptor; return it."""
     try:
-        fd = os.open(key_file, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        # O_NONBLOCK: opening a FIFO with no writer must not hang; it is then
+        # rejected below as not a regular file.
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+        fd = os.open(key_file, flags)
     except OSError:
         raise IdentityError(
             f"identity '{name}': private key {key_file} missing or unreadable"

@@ -8,6 +8,7 @@ TODO(#398 phase 2): organization repos, the 'not applicable' path,
 protected-path config and merge-queue re-posting.
 """
 
+import asyncio
 from dataclasses import replace
 from typing import Any
 
@@ -24,6 +25,7 @@ from .port import OracleApiPort, PostResult
 
 __all__ = ["OracleApiPort", "PostResult", "post_oracle_checks"]
 
+_LOCKS: dict[tuple[str, int], asyncio.Lock] = {}
 _CHECKS = tuple(sorted(ALLOWED_CHECKS))
 _SUMMARY = (
     "Posted after the owner approved this exact commit and the rulesets were active."
@@ -123,7 +125,19 @@ async def _checked(
 async def post_oracle_checks(
     slug: str, pr_number: int, *, config: OracleConfig, api: OracleApiPort
 ) -> PostResult:
-    """Run every gate for ``slug`` PR *pr_number*, then post and rerun the guard."""
+    """Run every gate for ``slug`` PR *pr_number*, then post and rerun the guard.
+
+    Calls for the same PR are serialized so overlapping calls cannot both see
+    the checks missing and post them twice.
+    """
+    lock = _LOCKS.setdefault((slug.lower(), pr_number), asyncio.Lock())
+    async with lock:
+        return await _post_locked(slug, pr_number, config, api)
+
+
+async def _post_locked(
+    slug: str, pr_number: int, config: OracleConfig, api: OracleApiPort
+) -> PostResult:
     repo = config.repo(slug)
     if repo is None:
         return _refused(f"{slug} is not configured for oracle checks")
