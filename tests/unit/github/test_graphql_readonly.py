@@ -76,6 +76,39 @@ REJECTED = {
     "nul_byte": ("{ a\x00 }", "unexpected character"),
     "number_prefixed_keyword": ("1mutation{a}", "mutation"),
     "string_escape_swallows_cr": ('{ a(b: "x\\\r") }', "unterminated string"),
+    # Review/merge mutations by name (#399): no approve or merge path via GraphQL.
+    "add_pull_request_review_approve": (
+        'mutation { addPullRequestReview(input:{pullRequestId:"x", event: APPROVE})'
+        " { clientMutationId } }",
+        "mutation",
+    ),
+    "submit_pull_request_review": (
+        'mutation { submitPullRequestReview(input:{pullRequestReviewId:"x", event: APPROVE})'
+        " { clientMutationId } }",
+        "mutation",
+    ),
+    "add_pull_request_review_comment": (
+        'mutation { addPullRequestReviewComment(input:{body:"b"}) { clientMutationId } }',
+        "mutation",
+    ),
+    "merge_pull_request": (
+        'mutation { mergePullRequest(input:{pullRequestId:"x"}) { clientMutationId } }',
+        "mutation",
+    ),
+    "enable_pull_request_auto_merge": (
+        'mutation { enablePullRequestAutoMerge(input:{pullRequestId:"x"}) { clientMutationId } }',
+        "mutation",
+    ),
+    "named_operation_approve": (
+        "mutation Approve($id: ID!) { addPullRequestReview(input:{pullRequestId:$id, event: APPROVE})"
+        " { clientMutationId } }",
+        "mutation",
+    ),
+    "whitespace_obfuscated_approve": (
+        '\n\t mutation\r\n\t\n{\taddPullRequestReview ( input : { pullRequestId : "x" , event : APPROVE } )'
+        " { clientMutationId } }",
+        "mutation",
+    ),
     # Known, intentional false rejections: the guard is keyword-based and
     # fail-closed, so a forbidden keyword used as a name is refused too.
     "false_rejection_query_named_mutation": ("query mutation {a}", "mutation"),
