@@ -148,14 +148,22 @@ async def mint_token(
     owner: str,
     ctx: Ctx,
     repo: str | None = None,
+    permissions: dict[str, str] | None = None,
 ) -> Credential:
     """Mint an installation access token; ``expires_at`` comes from the API.
 
-    With *repo* the token is restricted to that one repository.
+    With *repo* the token is restricted to that one repository; with
+    *permissions* it is narrowed to those permission levels.
     """
     path = f"/app/installations/{installation_id}/access_tokens"
-    body = {"repositories": [repo]} if repo else None
-    status, data = await _call("POST", path, app_jwt, ctx, body)
+    body: dict[str, Any] = {}
+    if repo:
+        body["repositories"] = [repo]
+    if permissions is not None:
+        if not permissions:
+            raise ValueError("permissions must not be an empty map")
+        body["permissions"] = permissions
+    status, data = await _call("POST", path, app_jwt, ctx, body or None)
     if status == 404 or (status == 403 and _is_suspended(data)):
         raise ctx.not_installed(owner)
     token = data.get("token") if isinstance(data, dict) else None
