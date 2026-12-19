@@ -119,10 +119,21 @@ def _parse_repos(raw: object) -> tuple[OracleRepo, ...]:
     return repos
 
 
+def _require_outside_worktree(key_file: Path) -> None:
+    """The App key must not live in a git working tree (agent-writable)."""
+    for parent in key_file.resolve().parents:
+        if (parent / ".git").exists():
+            raise OracleConfigError(
+                f"oracle config: private_key_file {key_file} is inside the git "
+                f"working tree {parent}; keep the key outside agent-writable trees"
+            )
+
+
 def _parse(data: dict[str, Any]) -> OracleConfig:
     _check_keys(data, _TOP_KEYS, "the top level")
     app_id = _positive_int(data, "app_id")
     key_file = Path(_string(data, "private_key_file", "")).expanduser()
+    _require_outside_worktree(key_file)
     try:
         require_strict_private_key("oracle", key_file)
     except IdentityError as exc:

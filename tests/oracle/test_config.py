@@ -81,6 +81,16 @@ def test_load_config_raises_when_key_file_is_symlink(tmp_path, key_file):
         load_config(_write(tmp_path, link))
 
 
+def test_load_config_raises_when_key_file_inside_git_worktree(tmp_path, key_file):
+    checkout = tmp_path / "checkout"
+    (checkout / ".git").mkdir(parents=True)
+    inside = checkout / "oracle.pem"
+    inside.write_bytes(key_file.read_bytes())
+    inside.chmod(0o600)
+    with pytest.raises(OracleConfigError, match="outside agent-writable trees"):
+        load_config(_write(tmp_path, inside))
+
+
 def test_load_config_raises_when_key_file_missing(tmp_path):
     with pytest.raises(OracleConfigError, match="missing or unreadable"):
         load_config(_write(tmp_path, tmp_path / "nokey.pem"))
