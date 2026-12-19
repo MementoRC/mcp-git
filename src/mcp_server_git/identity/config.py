@@ -14,6 +14,7 @@ falling back to the owner's credentials.
 
 import logging
 import os
+import stat
 import threading
 import tomllib
 from collections.abc import Callable
@@ -257,21 +258,73 @@ def _load_map() -> _IdentityMap:
     return loaded
 
 
-def _build_app(name: str, app: AppSpec) -> RepoIdentity:
-    try:
-        mode = app.private_key_file.stat().st_mode
-    except OSError:
-        raise IdentityError(
-            f"identity '{name}': private key {app.private_key_file} "
-            "missing or unreadable"
-        ) from None
+def _loose_mode(name: str, key_file: Path, mode: int) -> IdentityError | None:
     if mode & 0o077:
         # Owner decision 2026-12-09: group/world-accessible keys are refused.
-        raise IdentityError(
-            f"identity '{name}': private key {app.private_key_file} is "
+        return IdentityError(
+            f"identity '{name}': private key {key_file} is "
             f"group/world accessible (mode {mode & 0o777:04o}); "
-            f"chmod 600 {app.private_key_file}"
+            f"chmod 600 {key_file}"
         )
+    return None
+
+
+def require_private_key(name: str, key_file: Path) -> None:
+    """Refuse a missing, unreadable or group/world-accessible private key file."""
+    try:
+        mode = key_file.stat().st_mode
+    except OSError:
+        raise IdentityError(
+            f"identity '{name}': private key {key_file} missing or unreadable"
+        ) from None
+    error = _loose_mode(name, key_file, mode)
+    if error:
+        raise error
+
+
+def _strict_key_fd(name: str, key_file: Path) -> int:
+    """Open *key_file* (no symlink) and vet that same descriptor; return it."""
+    try:
+        # O_NONBLOCK: opening a FIFO with no writer must not hang; it is then
+        # rejected below as not a regular file.
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+        fd = os.open(key_file, flags)
+    except OSError:
+        raise IdentityError(
+            f"identity '{name}': private key {key_file} missing or unreadable"
+        ) from None
+    try:
+        mode = os.fstat(fd).st_mode
+        if not stat.S_ISREG(mode):
+            raise IdentityError(
+                f"identity '{name}': private key {key_file} is not a regular file"
+            )
+        error = _loose_mode(name, key_file, mode)
+        if error:
+            raise error
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def require_strict_private_key(name: str, key_file: Path) -> None:
+    """Oracle-only check: the strict rules of :func:`read_private_key`."""
+    os.close(_strict_key_fd(name, key_file))
+
+
+def read_private_key(name: str, key_file: Path) -> str:
+    """Strict read for the oracle key only: no symlink, regular file, mode 0600.
+
+    The text is read from the very descriptor that was vetted (no TOCTOU).
+    The identity map keeps the lenient :func:`require_private_key`.
+    """
+    with os.fdopen(_strict_key_fd(name, key_file)) as handle:
+        return handle.read()
+
+
+def _build_app(name: str, app: AppSpec) -> RepoIdentity:
+    require_private_key(name, app.private_key_file)
     return RepoIdentity(
         name=name,
         app=app,

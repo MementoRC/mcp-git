@@ -60,7 +60,7 @@ class GitHubClient:
         patterns = [
             r"^ghp_[a-zA-Z0-9]{36}$",  # Personal access tokens (classic)
             r"^github_pat_[a-zA-Z0-9_]{82}$",  # Fine-grained personal access tokens
-            r"^ghs_[a-zA-Z0-9]{36}$",  # GitHub App installation tokens
+            r"^ghs_[a-zA-Z0-9_]{36,255}$",  # GitHub App installation tokens
             r"^ghu_[a-zA-Z0-9]{36}$",  # GitHub App user tokens
         ]
 
@@ -172,14 +172,21 @@ def _client_for(token: str) -> GitHubClient | None:
 
 
 @asynccontextmanager
-async def github_client_context():
+async def github_client_context(token: str | None = None):
     """Async context manager for GitHub client with guaranteed resource cleanup.
 
     The token comes from ``identity.broker.resolve`` for the current call's
-    target; a refusal propagates as :class:`IdentityRefused`.
+    target; a refusal propagates as :class:`IdentityRefused`. An explicit
+    *token* (the oracle poster's narrowed App token) skips the broker.
     """
     client = None
     try:
+        if token is not None:
+            client = _client_for(token)
+            if not client:
+                raise ValueError("Token has an unsupported format.")
+            yield client
+            return
         credential = await resolve(current_target.get())
         client = _client_for(credential.token)
         if not client and credential.identity != LEGACY_IDENTITY:

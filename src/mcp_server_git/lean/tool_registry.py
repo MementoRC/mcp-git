@@ -14,6 +14,7 @@ from typing import Any
 from .registry_azure import _register_azure_tools
 from .registry_git import _register_git_tools
 from .registry_github import _register_github_tools
+from .registry_oracle import oracle_tool_definitions
 
 logger = logging.getLogger(__name__)
 
@@ -35,4 +36,6 @@ def register_all_tools(
     _register_git_tools(interface, git_service)
     _register_github_tools(interface, github_service)
     _register_azure_tools(interface, azure_service)
+    for tool in oracle_tool_definitions():
+        interface.register_tool(tool)
     logger.info(f"Registered {len(interface.tool_registry)} tools total")

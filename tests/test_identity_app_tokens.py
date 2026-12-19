@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from mcp_server_git.identity import app_tokens
+from mcp_server_git.identity.app_api import Ctx, mint_token
 from mcp_server_git.identity.app_jwt import build_app_jwt
 from mcp_server_git.identity.broker import resolve
 from mcp_server_git.identity.refusal import (
@@ -51,6 +52,7 @@ class FakeGitHub:
         self.installed = True
         self.install_id = INSTALLATION_ID
         self.mint_bodies: list[dict] = []
+        self.mint_body_present: list[bool] = []
         self.rate_limited = False
         self.bad_token: object = None
 
@@ -68,6 +70,7 @@ class FakeGitHub:
     async def mint(self, request: web.Request) -> web.Response:
         await self._claims(request)
         self.mints += 1
+        self.mint_body_present.append(request.can_read_body)
         self.mint_bodies.append(await request.json() if request.can_read_body else {})
         await asyncio.sleep(self.mint_delay)
         if self.rate_limited:
@@ -145,6 +148,33 @@ async def test_resolve_returns_minted_credential_and_caches_when_installation_se
     assert github.mints == 1
     assert github.lookups == []
     assert github.jwt_claims["iss"] == str(APP_ID)
+
+
+async def test_mint_token_posts_repositories_and_permissions_when_both_given(
+    rsa_key, github
+):
+    ctx = Ctx("acme/repo", "app-bot")
+    perms = {"checks": "write", "contents": "read"}
+    app_jwt = build_app_jwt(APP_ID, rsa_key[0].read_text())
+    await mint_token(app_jwt, INSTALLATION_ID, "acme", ctx, "repo", perms)
+    assert github.mint_bodies == [{"repositories": ["repo"], "permissions": perms}]
+
+
+async def test_mint_token_posts_no_body_when_repo_and_permissions_absent(
+    rsa_key, github
+):
+    app_jwt = build_app_jwt(APP_ID, rsa_key[0].read_text())
+    await mint_token(app_jwt, INSTALLATION_ID, "acme", Ctx("acme", "app-bot"))
+    assert github.mint_body_present == [False]
+
+
+async def test_mint_token_raises_when_permissions_map_is_empty(rsa_key, github):
+    app_jwt = build_app_jwt(APP_ID, rsa_key[0].read_text())
+    with pytest.raises(ValueError, match="empty"):
+        await mint_token(
+            app_jwt, INSTALLATION_ID, "acme", Ctx("acme", "app-bot"), "repo", {}
+        )
+    assert github.mints == 0
 
 
 async def test_resolve_remints_when_token_within_refresh_margin(
