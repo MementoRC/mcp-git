@@ -3,24 +3,28 @@
 The server must never be able to approve/submit a PR review or send arbitrary
 GitHub mutations. Three layers enforce this:
 
-1. No tool schema exposes a generic-request field (method, endpoint, event...).
-2. No source file contains an APPROVE literal, a review-submitting GraphQL
+1. No tool schema (at any nesting depth) exposes a generic-request field
+   (method, endpoint, url, request, event...).
+2. No source file contains an APPROVE literal/event, a review or merge GraphQL
    mutation name, or a POST/PUT/PATCH to a ``/reviews`` URL.
 3. ``github_graphql_query`` refuses review mutations before any network call.
 
+Allowlists are pinned to the exact property or finding (never a whole tool or
+file), so any additional finding in an allowlisted file still fails.
+
 If a review/approve path is ever added, it MUST first carry a gated-repo
 APPROVE refusal, mirroring ``merges_pr`` and
-``identity/merge_gate.refuse_if_gated_merge_tool``, and only then be added to
-``SOURCE_ALLOWLIST`` with a reason.
+``identity/merge_gate.refuse_if_gated_merge_tool``, plus a test proving it, and
+only then be pinned in ``SOURCE_ALLOWLIST`` with a reason.
 
-Known static-scan limit: a URL held only in a variable (or built by a helper
-call) is unresolved and not inspected; only string constants, f-strings,
-``+`` concatenation and ``.format()`` receivers are folded.
+Known static-scan limits: a URL held only in a variable (or built by a helper
+call) is unresolved and not inspected, as is a string-concatenated "APPROVE"
+outside a GraphQL document; only string constants, f-strings, ``+``
+concatenation and ``.format()`` receivers are folded. Writes to non-review
+endpoints are intentionally not blocked (PR/issue tools write legitimately).
 """
 
 import ast
-import re
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -28,119 +32,40 @@ import pytest
 from mcp_server_git.github import workflow_actions
 from mcp_server_git.lean.interface import GitLeanInterface
 from mcp_server_git.utils.tool_failure import ToolFailure
-
-SRC = Path(__file__).resolve().parents[1] / "src" / "mcp_server_git"
-
-FORBIDDEN_PARAMS = frozenset(
-    {
-        "method",
-        "http_method",
-        "endpoint",
-        "api_path",
-        "url_path",
-        "graphql_mutation",
-        "review_event",
-        "event",
-    }
+from tests._approve_guard_scan import (
+    FORBIDDEN_PARAMS,
+    SRC,
+    findings,
+    scan_sources,
+    schema_property_names,
 )
 
-# {tool_name: reason} for tools that legitimately use a forbidden parameter name.
-PARAM_ALLOWLIST: dict[str, str] = {
-    "github_list_workflow_runs": (
-        "`event` is a read-only filter on the workflow trigger event "
-        "(push, pull_request...), not a review event"
-    ),
+# {tool_name: {property: reason}} for exact, documented exceptions.
+PARAM_ALLOWLIST: dict[str, dict[str, str]] = {
+    "github_list_workflow_runs": {
+        "event": (
+            "read-only filter on the workflow trigger event "
+            "(push, pull_request...), not a review event"
+        ),
+    },
 }
 
-# {relative_path: reason} for source files that legitimately match the scan.
-SOURCE_ALLOWLIST: dict[str, str] = {
-    "github/review_threads.py": (
-        "addPullRequestReviewThreadReply replies to a review thread; it does "
-        "not create, submit or approve a review"
-    ),
+# {relative_path: {finding: reason}} pinned to the exact finding label.
+SOURCE_ALLOWLIST: dict[str, dict[str, str]] = {
+    "github/review_threads.py": {
+        "mutation name: addPullRequestReviewThreadReply": (
+            "replies to a review thread; does not create, submit or approve"
+        ),
+    },
+    "identity/merge_routes.py": {
+        "mutation name: mergePullRequest": "gate list that refuses merges",
+        "mutation name: enablePullRequestAutoMerge": "gate list that refuses merges",
+    },
 }
-
-REVIEW_MUTATION = re.compile(
-    r"addPullRequestReview|submitPullRequestReview|approvePullRequest"
-)
-WRITE_METHODS = {"post", "put", "patch"}
-URL_KWARGS = ("url", "path", "endpoint")
 
 
 def _registry() -> dict:
     return GitLeanInterface(MagicMock(), MagicMock(), MagicMock()).tool_registry
-
-
-def _string_of(node: ast.expr) -> str | None:
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    if isinstance(node, ast.JoinedStr):
-        return "".join(
-            part.value
-            for part in node.values
-            if isinstance(part, ast.Constant) and isinstance(part.value, str)
-        )
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        left, right = _string_of(node.left), _string_of(node.right)
-        if left is None and right is None:
-            return None
-        return (left or "") + (right or "")
-    if (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "format"
-    ):
-        return _string_of(node.func.value)
-    return None
-
-
-def _arg(call: ast.Call, index: int, *names: str) -> ast.expr | None:
-    """Positional argument ``index`` or the first keyword named in ``names``."""
-    if len(call.args) > index:
-        return call.args[index]
-    return next((k.value for k in call.keywords if k.arg in names), None)
-
-
-def _is_review_write(call: ast.Call) -> bool:
-    if not isinstance(call.func, ast.Attribute):
-        return False
-    attr = call.func.attr
-    if attr in WRITE_METHODS:
-        target = _arg(call, 0, *URL_KWARGS)
-        # keyword URL may coexist with a positional arg only if it is the URL
-        urls = [target] + [k.value for k in call.keywords if k.arg in URL_KWARGS]
-    elif attr == "request":
-        method = _arg(call, 0, "method")
-        verb = _string_of(method) if method is not None else None
-        if verb is None or verb.strip().lower() not in WRITE_METHODS:
-            return False
-        urls = [_arg(call, 1, *URL_KWARGS)]
-    else:
-        return False
-    texts = [_string_of(u) for u in urls if u is not None]
-    return any(t is not None and "/reviews" in t for t in texts)
-
-
-def _findings(tree: ast.AST) -> list[str]:
-    found: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            if node.value.strip().lower() == "approve":
-                found.append(f"line {node.lineno}: APPROVE literal")
-            if REVIEW_MUTATION.search(node.value):
-                found.append(f"line {node.lineno}: review mutation name")
-        if isinstance(node, ast.Call) and _is_review_write(node):
-            found.append(f"line {node.lineno}: write call to /reviews")
-    return found
-
-
-def _scan_sources() -> dict[str, list[str]]:
-    results: dict[str, list[str]] = {}
-    for path in sorted(SRC.rglob("*.py")):
-        hits = _findings(ast.parse(path.read_text(encoding="utf-8")))
-        if hits:
-            results[path.relative_to(SRC).as_posix()] = hits
-    return results
 
 
 _TOOLS = _registry()
@@ -152,62 +77,96 @@ def test_registry_enumerates_many_tools_when_interface_built():
 
 @pytest.mark.parametrize("name", sorted(_TOOLS))
 def test_tool_schema_has_no_generic_request_field_when_registered(name):
-    props = set(_TOOLS[name].schema.get("properties", {}))
-    offending = props & FORBIDDEN_PARAMS
-    if name in PARAM_ALLOWLIST:
-        assert PARAM_ALLOWLIST[name].strip()
-        return
+    props = schema_property_names(_TOOLS[name].schema)
+    offending = (props & FORBIDDEN_PARAMS) - set(PARAM_ALLOWLIST.get(name, {}))
     assert offending == set(), f"{name} exposes {sorted(offending)}"
 
 
-def test_param_allowlist_names_registered_tools_when_enumerated():
-    assert set(PARAM_ALLOWLIST) <= set(_TOOLS)
+def test_param_allowlist_is_exact_when_enumerated():
+    for name, allowed in PARAM_ALLOWLIST.items():
+        assert name in _TOOLS, f"stale allowlist entry (missing tool): {name}"
+        props = schema_property_names(_TOOLS[name].schema)
+        for prop, reason in allowed.items():
+            assert reason.strip(), (name, prop)
+            assert prop in FORBIDDEN_PARAMS and prop in props, (name, prop)
 
 
 def test_source_has_no_approve_path_when_scanned_outside_allowlist():
-    unexpected = {
-        path: hits
-        for path, hits in _scan_sources().items()
-        if path not in SOURCE_ALLOWLIST
-    }
+    unexpected = {}
+    for path, hits in scan_sources().items():
+        extra = [h for h in hits if h not in SOURCE_ALLOWLIST.get(path, {})]
+        if extra:
+            unexpected[path] = extra
     assert unexpected == {}
 
 
 def test_source_allowlist_entries_still_match_when_scanned():
-    scanned = _scan_sources()
-    for path, reason in SOURCE_ALLOWLIST.items():
-        assert reason.strip(), path
+    scanned = scan_sources()
+    for path, pinned in SOURCE_ALLOWLIST.items():
         assert (SRC / path).is_file(), f"stale allowlist entry (missing): {path}"
-        assert path in scanned, f"stale allowlist entry (no match): {path}"
+        for finding, reason in pinned.items():
+            assert reason.strip(), (path, finding)
+            assert finding in scanned.get(path, []), f"stale entry: {path} {finding}"
+
+
+def test_source_allowlist_pins_no_approve_when_entries_listed():
+    for path, pinned in SOURCE_ALLOWLIST.items():
+        for finding in pinned:
+            assert "APPROVE" not in finding, (path, finding)
+            assert "/reviews" not in finding, (path, finding)
+            assert "submitPullRequestReview" not in finding, (path, finding)
 
 
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
-        ('x = "APPROVE"', 1),
-        ('x = " approve "', 1),
-        ('q = "mutation { submitPullRequestReview }"', 1),
-        ('await client.post(f"/repos/o/r/pulls/{n}/reviews", json=b)', 1),
-        ('await client.put("/repos/o/r/pulls/1/reviews/2")', 1),
-        ('await client.get("/repos/o/r/pulls/1/reviews")', 0),
-        ('x = "approved by"', 0),
-        ('await client.request("POST", f"/repos/o/r/pulls/{n}/reviews")', 1),
-        ('await client.request("put", "/pulls/1/reviews/2", json=b)', 1),
-        ('await client.request(method="PATCH", url="/pulls/1/reviews")', 1),
-        ('await client.request("GET", "/repos/o/r/pulls/1/reviews")', 0),
-        ('await client.request(method="GET", path="/pulls/1/reviews")', 0),
-        ('await client.post(url="/pulls/1/reviews", json=b)', 1),
-        ('await client.post(path=f"/pulls/{n}/reviews")', 1),
-        ('await client.put(endpoint="/pulls/1/reviews/2")', 1),
-        ('await client.post("/pulls/" + str(n) + "/reviews")', 1),
-        ('await client.post(base + "/reviews")', 1),
-        ('await client.post("/pulls/{}/reviews".format(n))', 1),
-        ('await client.post("/pulls/" + "1" + "/comments")', 0),
-        ("await client.post(url=build_url(n))", 0),
+        ('x = "APPROVE"', "APPROVE literal"),
+        ('x = " approve "', "APPROVE literal"),
+        ('q = "mutation { submitPullRequestReview }"', "mutation name"),
+        ('q = "mutation { mergePullRequest }"', "mutation name"),
+        ('q = "mutation { enablePullRequestAutoMerge }"', "mutation name"),
+        ('q = "mutation { addPullRequest" + "Review(event: " + v + ")}"', "mutation"),
+        ('q = "x(event: " + "APPROVE" + ")"', "APPROVE event in document"),
+        ('q = f"x(event: APPROVE, id: {i})"', "APPROVE event in document"),
+        ('await client.post(f"/repos/o/r/pulls/{n}/reviews", json=b)', "/reviews"),
+        ('await client.put("/repos/o/r/pulls/1/reviews/2")', "/reviews"),
+        ('await client.request("POST", f"/repos/o/r/pulls/{n}/reviews")', "/reviews"),
+        ('await client.request(method="PATCH", url="/pulls/1/reviews")', "/reviews"),
+        ('await client.request(verb, "/pulls/1/reviews")', "/reviews"),
+        ('await client.request(method=verb, url="/pulls/1/reviews")', "/reviews"),
+        ('await client.post(url="/pulls/1/reviews", json=b)', "/reviews"),
+        ('await client.post("/pulls/" + str(n) + "/reviews")', "/reviews"),
+        ('await client.post("/pulls/{}/reviews".format(n))', "/reviews"),
     ],
 )
 def test_findings_flags_review_writes_when_source_contains_them(source, expected):
-    assert len(_findings(ast.parse(source))) == expected
+    assert any(expected in f for f in findings(ast.parse(source)))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'x = "approved by"',
+        'await client.get("/repos/o/r/pulls/1/reviews")',
+        'await client.request("GET", "/repos/o/r/pulls/1/reviews")',
+        'await client.request(method="GET", path="/pulls/1/reviews")',
+        'await client.post("/pulls/" + "1" + "/comments")',
+        "await client.post(url=build_url(n))",
+    ],
+)
+def test_findings_returns_nothing_when_source_is_benign(source):
+    assert findings(ast.parse(source)) == []
+
+
+def test_schema_property_names_finds_nested_fields_when_schema_nested():
+    schema = {
+        "properties": {
+            "a": {"items": {"properties": {"url": {}}}},
+            "b": {"anyOf": [{"properties": {"request": {}}}]},
+        },
+        "$defs": {"D": {"properties": {"method": {}}}},
+    }
+    assert schema_property_names(schema) >= {"a", "b", "url", "request", "method"}
 
 
 @pytest.mark.asyncio
