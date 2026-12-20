@@ -83,6 +83,7 @@ class _Walk:
     section: str | None = None
     open_list: tuple[str, str] | None = None
     list_indent: int = 0
+    base_indent: int | None = None
     lists: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     scalars: dict[str, str] = field(default_factory=dict)
 
@@ -93,6 +94,7 @@ class _Walk:
 
     def top(self, stripped: str) -> None:
         self.open_list = None
+        self.base_indent = None
         parsed = _split_key(stripped)
         self.section = parsed[0] if parsed else None
         if parsed is None:
@@ -109,12 +111,16 @@ class _Walk:
         if self.open_list and stripped.startswith("- "):
             self.lists[self.open_list].append(_literal(stripped[2:]))
             return
+        if self.base_indent is None:
+            self.base_indent = indent
+        if indent < self.base_indent:
+            raise ProtectedSourceError(f"inconsistent indentation: {stripped!r}")
         parsed = _split_key(stripped)
         if self.open_list and (parsed is None or indent > self.list_indent):
             raise ProtectedSourceError(f"unexpected line in paths: {stripped!r}")
         self.open_list = None
-        if parsed is not None:
-            self._key(self.section, *parsed, indent)
+        if parsed is not None and indent == self.base_indent:
+            self._key(self.section, *parsed, indent)  # deeper keys are not ours
 
     def _key(self, section: str, key: str, rest: str, indent: int) -> None:
         target = (section, key)
@@ -164,20 +170,75 @@ def _non_empty(items: Sequence[str], what: str) -> tuple[str, ...]:
     return values
 
 
+_USES = re.compile(r"^(\s+)uses:\s*\S*oracle-guard\S*")
+_WITH = re.compile(r"^(\s+)with:\s*(#.*)?$")
+_INPUT = re.compile(r"^\s+([A-Za-z0-9_-]+):\s*(.*)$")
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def _live(line: str) -> bool:
+    return bool(line.strip()) and not line.strip().startswith("#")
+
+
+def _extent(lines: list[str], at: int, floor: int) -> tuple[int, int]:
+    """The run of lines around *at* that are blank, comments or indented >= floor."""
+    lo, hi = at, at + 1
+    while lo > 0 and (not _live(lines[lo - 1]) or _indent(lines[lo - 1]) >= floor):
+        lo -= 1
+    while hi < len(lines) and (not _live(lines[hi]) or _indent(lines[hi]) >= floor):
+        hi += 1
+    return lo, hi
+
+
+def _guard_with_block(text: str) -> list[str]:
+    """Direct ``key: value`` lines of the ``with:`` of the one oracle-guard call."""
+    lines = text.splitlines()
+    if any(
+        "\t" in line[: len(line) - len(line.lstrip())] for line in lines if _live(line)
+    ):
+        raise ProtectedSourceError("tab indentation is not supported")
+    calls = [i for i, line in enumerate(lines) if _USES.match(line)]
+    if len(calls) != 1:
+        raise ProtectedSourceError("need exactly one oracle-guard workflow call")
+    floor = _indent(lines[calls[0]])
+    lo, hi = _extent(lines, calls[0], floor)
+    withs = [
+        i
+        for i in range(lo, hi)
+        if _live(lines[i]) and _indent(lines[i]) == floor and _WITH.match(lines[i])
+    ]
+    if len(withs) != 1:
+        raise ProtectedSourceError("oracle-guard call needs exactly one with: block")
+    body = [
+        line
+        for line in lines[withs[0] + 1 : hi]
+        if _live(line) and _indent(line) > floor
+    ]
+    if not body:
+        raise ProtectedSourceError("oracle-guard with: block is empty")
+    return [line for line in body if _indent(line) == _indent(body[0])]
+
+
 def parse_guard_inputs(text: str, names: Sequence[str]) -> tuple[str, ...]:
-    """Comma-separated values of the *names* inputs of the oracle-guard call."""
-    if not re.search(r"^\s+uses:\s*\S*oracle-guard\S*", text, re.MULTILINE):
-        raise ProtectedSourceError("no oracle-guard reusable workflow call")
+    """Values of the *names* inputs of the oracle-guard call's own ``with:``.
+
+    A value containing commas yields the whole value and each part, so a path
+    with a literal comma and a comma-separated list are both covered.
+    """
     values: dict[str, list[str]] = {}
-    for line in text.splitlines():
-        match = re.match(r"^\s+([A-Za-z0-9_-]+):\s*(.*)$", line)
+    for line in _guard_with_block(text):
+        match = _INPUT.match(line)
         if not match or match.group(1) not in names:
             continue
         raw = _scalar(match.group(2))
         if not raw or raw[0] in "|>[{&*!" or "${" in raw or "{{" in raw:
             raise ProtectedSourceError(f"input {match.group(1)} is not a plain value")
+        parts = [part.strip() for part in raw.split(",")]
         values.setdefault(match.group(1), []).extend(
-            part.strip() for part in raw.split(",")
+            [raw, *parts] if len(parts) > 1 else parts
         )
     missing = [n for n in names if n not in values]
     if missing:

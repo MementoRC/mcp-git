@@ -102,6 +102,9 @@ async def _attempt(
         return await _process(config, repo, api, number, kind, target, dry_run)
     except OracleApiError as exc:
         return Line(repo.slug, number, kind, "error", detail=str(exc))
+    except Exception as exc:  # noqa: BLE001 - one PR must not stop the sweep
+        # Exception, not BaseException: cancellation still propagates.
+        return Line(repo.slug, number, kind, "error", detail=type(exc).__name__)
 
 
 async def _sweep(
@@ -116,6 +119,8 @@ async def _sweep(
         lines.append(
             await _attempt(config, repo, api, number, "pr", _PR_TARGET, dry_run)
         )
+    # One merge group may batch several PRs; decide() blocks a group whose
+    # protected paths are not all this PR's own (see applicability._group_reason).
     for entry in parse_queue_refs(await api.list_queue_refs()):
         if entry.number in open_prs:
             target = queue_target(entry)

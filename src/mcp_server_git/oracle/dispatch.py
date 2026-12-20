@@ -6,7 +6,14 @@ the fixed 'not applicable' summary, without the owner-approval gate. The
 other guarantees stay: the two-name allow-list, the ruleset gate, the head
 re-read immediately before the POSTs (a mismatch refuses), skipping checks
 already passed, and the guard rerun afterwards.
+
+Only the timer chooses between the two paths. The MCP tool
+``github_post_oracle_checks`` always runs the full gate (never weaker). A
+'not applicable' success never counts as the full gate having passed, and one
+left at a commit that is now protected is failed when the full gate refuses.
 """
+
+from dataclasses import replace
 
 from .applicability import NOT_APPLICABLE_SUMMARY, Decision
 from .config import OracleConfig
@@ -22,10 +29,13 @@ from .posting import (
     pr_lock,
     refused,
     rerun_guard,
+    stale_successes,
     target_mismatch,
 )
 
 __all__ = ["post_for_pr", "post_not_applicable"]
+
+_RETRACTED = "retracted: protected paths are involved and the full gate has not passed"
 
 
 def _moved(first: PullRequest, now: PullRequest) -> str | None:
@@ -105,4 +115,39 @@ async def post_for_pr(
         return await post_not_applicable(
             slug, number, pr, config=config, api=api, target=target
         )
-    return await post_oracle_checks(slug, number, config=config, api=api, target=target)
+    if decision.blocked:
+        result = refused(decision.reason)
+    else:
+        result = await post_oracle_checks(
+            slug, number, config=config, api=api, target=target
+        )
+    if result.refusal and config.repo(slug) and api.slug.lower() == slug.lower():
+        sha = (target.sha if target else None) or pr.head_sha
+        return await _retract_stale(api, config, sha, result)
+    return result
+
+
+async def _retract_stale(
+    api: OracleApiPort, config: OracleConfig, sha: str, result: PostResult
+) -> PostResult:
+    """Fail any earlier 'not applicable' success at *sha*: it no longer holds.
+
+    The PR was once judged not applicable at this commit and is protected now
+    (for example the base moved), yet the full gate refused; a passing check
+    left from before would let it through.
+    """
+    try:
+        names = stale_successes(
+            await api.list_check_runs(sha), config.app_id, NOT_APPLICABLE_SUMMARY
+        )
+        if not names:
+            return result
+        done = await post_all(
+            api, sha, names, (), summary=_RETRACTED, conclusion="failure"
+        )
+    except OracleApiError:
+        return result
+    note = "failed" if not done.refusal else "could not fail"
+    return replace(
+        result, refusal=f"{result.refusal}; {note} stale not-applicable checks"
+    )

@@ -63,6 +63,27 @@ async def test_run_once_continues_when_the_token_mint_fails_for_one_repo(
     assert by_repo["acme/widgets"].result == "posted"
 
 
+async def test_run_once_continues_with_later_prs_when_one_pr_raises_unexpectedly(
+    fake2, oracle_config, monkeypatch
+):
+    from mcp_server_git.oracle import timer
+
+    real = timer.decide
+
+    async def flaky(api, repo, number, pr, **kwargs):
+        if number == 5:
+            raise KeyError("secret-detail")
+        return await real(api, repo, number, pr, **kwargs)
+
+    monkeypatch.setattr(timer, "decide", flaky)
+    fake2.reviews = []
+    fake2.open_prs = [5, 6]
+    lines = await run_once(config_for(oracle_config, ACCEPTANCE_SOURCE), mint=_mint)
+    by_pr = {ln.pr: ln for ln in lines}
+    assert (by_pr[5].is_error, by_pr[5].detail) == (True, "KeyError")
+    assert by_pr[6].decision == "not_applicable"
+
+
 async def test_run_once_returns_only_the_named_repo_when_filtered(fake2, oracle_config):
     fake2.reviews = []
     lines = await run_once(

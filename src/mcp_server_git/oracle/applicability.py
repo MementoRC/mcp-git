@@ -12,11 +12,12 @@ parent, so a not-applicable answer needs that diff to be clean too.
 """
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from .config import ACCEPTANCE_YML, OracleRepo, ProtectedSource
-from .github_api import PullRequest
-from .path_match import compile_patterns, first_protected
+from .github_api import OracleListTooLong, PullRequest
+from .path_match import compile_patterns, first_protected, foreign_protected
 from .port import OracleApiPort
 from .protected import (
     ProtectedSourceError,
@@ -32,10 +33,15 @@ _COMPARE_FILE_CAP = 300  # compare lists at most this many files
 
 @dataclass(frozen=True)
 class Decision:
-    """``not_applicable`` True means no protected path changed in the PR."""
+    """``not_applicable`` True means no protected path changed in the PR.
+
+    ``blocked`` means even the full gate must not post: the merge group holds
+    something this PR's own gate cannot vouch for.
+    """
 
     not_applicable: bool
     reason: str
+    blocked: bool = False
 
 
 async def _read_patterns(
@@ -56,16 +62,24 @@ async def _read_patterns(
 
 
 async def _group_reason(
-    api: OracleApiPort, group_sha: str, patterns: tuple[re.Pattern[str], ...]
+    api: OracleApiPort,
+    group_sha: str,
+    patterns: tuple[re.Pattern[str], ...],
+    own_files: Sequence[str],
 ) -> str | None:
-    """Why the merge group (vs its first parent) is not clean, or None."""
+    """Why the merge group cannot be vouched for from this PR alone, or None.
+
+    GitHub may batch several PRs into one group commit but names the ref after
+    one of them. A protected path in the group diff that this PR does not change
+    belongs to a sibling whose approval is not checked here, so it blocks.
+    """
     parent = await api.get_first_parent(group_sha)
     status, paths = await api.compare(parent, group_sha)
     if status != "ahead":
         return f"queue compare status is {status!r}, not 'ahead'"
     if len(paths) >= _COMPARE_FILE_CAP:
         return "queue compare may be truncated"
-    hit = first_protected(paths, patterns)
+    hit = foreign_protected(paths, own_files, patterns)
     return None if hit is None else f"queue group changes protected path: {hit}"
 
 
@@ -89,11 +103,15 @@ async def decide(
         )
     except ProtectedSourceError as exc:
         return Decision(False, f"fail closed: {exc}")
-    hit = first_protected(await api.list_pr_files(number), patterns)
+    try:
+        files = await api.list_pr_files(number)
+    except OracleListTooLong as exc:
+        return Decision(False, f"too many changed files to list: {exc}")
+    if group_sha is not None:
+        reason = await _group_reason(api, group_sha, patterns, files)
+        if reason:
+            return Decision(False, reason, blocked=True)
+    hit = first_protected(files, patterns)
     if hit is not None:
         return Decision(False, f"protected path changed: {hit}")
-    if group_sha is not None:
-        reason = await _group_reason(api, group_sha, patterns)
-        if reason:
-            return Decision(False, reason)
     return Decision(True, "no protected paths changed")

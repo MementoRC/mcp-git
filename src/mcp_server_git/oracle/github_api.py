@@ -18,7 +18,13 @@ import aiohttp
 
 from ..github.client import GitHubClient, github_client_context
 
-__all__ = ["OracleApi", "OracleApiError", "PullRequest", "open_api"]
+__all__ = [
+    "OracleApi",
+    "OracleApiError",
+    "OracleListTooLong",
+    "PullRequest",
+    "open_api",
+]
 
 _PAGE = 100
 _MAX_PAGES = 30
@@ -27,6 +33,10 @@ _TIMEOUT_S = 30
 
 class OracleApiError(Exception):
     """A GitHub call failed or answered something unusable."""
+
+
+class OracleListTooLong(OracleApiError):
+    """A paged listing reached the page cap, so it may be incomplete."""
 
 
 @dataclass(frozen=True)
@@ -106,7 +116,8 @@ class OracleApi:
 
         ``pulls/N/files`` diffs the head against the merge base with the base
         branch, so it is the set of files a merge could alter. Paged to the API
-        limit of 3000 files; more raises (the caller then posts nothing).
+        limit of 3000 files; more raises :class:`OracleListTooLong`, which the
+        applicability decision turns into "protected" (the full gate).
         """
         files = await self._paged(f"pulls/{number}/files")
         try:
@@ -185,7 +196,7 @@ class OracleApi:
             items.extend(chunk)
             if len(chunk) < _PAGE:
                 return items
-        raise OracleApiError(f"{path}: more than {_MAX_PAGES} pages")
+        raise OracleListTooLong(f"{path}: more than {_MAX_PAGES} pages")
 
     async def list_reviews(self, number: int) -> list[dict[str, Any]]:
         return await self._paged(f"pulls/{number}/reviews")

@@ -118,7 +118,82 @@ def test_parse_guard_inputs_returns_both_values_when_workflow_is_the_real_shape(
 
 def test_parse_guard_inputs_splits_commas_when_value_is_a_list():
     values = parse_guard_inputs(GUARD_YML, ("required-check-names",))
-    assert values == ("oracle-audit", "cross-model-review")
+    assert values == (
+        "oracle-audit,cross-model-review",
+        "oracle-audit",
+        "cross-model-review",
+    )
+
+
+def test_first_protected_matches_when_guard_path_has_a_literal_comma():
+    text = GUARD_YML.replace("tests/acceptance/oracle/\n", "tests/a,b/oracle/\n")
+    patterns = compile_patterns(parse_guard_inputs(text, INPUTS))
+    assert first_protected(["tests/a,b/oracle/x.py"], patterns) is not None
+
+
+def test_parse_guard_inputs_raises_when_input_is_outside_the_with_block():
+    text = GUARD_YML.replace(
+        "      manifest-path: tests/acceptance/oracle/MANIFEST.sha256\n", ""
+    )
+    text += "  other:\n    manifest-path: tests/elsewhere\n"
+    with pytest.raises(ProtectedSourceError, match="not found"):
+        parse_guard_inputs(text, INPUTS)
+
+
+def test_parse_guard_inputs_raises_when_input_is_nested_below_the_with_block():
+    text = GUARD_YML.replace(
+        "      manifest-path: tests/acceptance/oracle/MANIFEST.sha256\n",
+        "      extra:\n        manifest-path: tests/x\n",
+    )
+    with pytest.raises(ProtectedSourceError, match="not found"):
+        parse_guard_inputs(text, INPUTS)
+
+
+@pytest.mark.parametrize(
+    "extra", ["", "  second:\n    uses: o/r/.github/workflows/oracle-guard.yml@x\n"]
+)
+def test_parse_guard_inputs_raises_when_there_is_not_exactly_one_call(extra):
+    text = GUARD_YML.replace("    with:\n", "") if not extra else GUARD_YML + extra
+    with pytest.raises(ProtectedSourceError):
+        parse_guard_inputs(text, INPUTS)
+
+
+def test_parse_acceptance_yml_ignores_keys_when_nested_below_a_section_key():
+    text = acceptance().replace(
+        "derivations:\n  dir: derivs\n", "derivations:\n  extra:\n    dir: derivs\n"
+    )
+    with pytest.raises(ProtectedSourceError, match="derivations.dir"):
+        parse_acceptance_yml(text)
+
+
+def test_parse_acceptance_yml_raises_when_a_section_is_indented_inconsistently():
+    text = acceptance().replace("glue:\n  paths:", "glue:\n    format: x\n  paths:")
+    with pytest.raises(ProtectedSourceError, match="indentation"):
+        parse_acceptance_yml(text)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "path", "hit"),
+    [
+        ("src/[ab].py", "src/a.py", True),
+        ("src/[ab].py", "src/c.py", False),
+        ("src/[!ab].py", "src/c.py", True),
+        ("src/[!ab].py", "src/a.py", False),
+        ("src/[a-c]/x", "src/b/x", True),
+        ("src/[ab].py", "src/[ab].py", True),
+        ("src/[unclosed", "src/[unclosed/x", True),
+    ],
+)
+def test_first_protected_compiles_character_classes_when_pattern_has_brackets(
+    pattern, path, hit
+):
+    patterns = compile_patterns([pattern])
+    assert (first_protected([path], patterns) == path) is hit
+
+
+def test_compile_patterns_raises_when_character_class_range_is_reversed():
+    with pytest.raises(ProtectedSourceError):
+        compile_patterns(["src/[z-a]"])
 
 
 def test_parse_guard_inputs_raises_when_input_is_missing():
@@ -127,7 +202,7 @@ def test_parse_guard_inputs_raises_when_input_is_missing():
 
 
 def test_parse_guard_inputs_raises_when_no_guard_workflow_is_called():
-    with pytest.raises(ProtectedSourceError, match="no oracle-guard"):
+    with pytest.raises(ProtectedSourceError, match="exactly one oracle-guard"):
         parse_guard_inputs(GUARD_YML.replace("oracle-guard", "other"), INPUTS)
 
 

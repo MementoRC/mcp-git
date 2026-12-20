@@ -103,39 +103,49 @@ async def test_run_once_uses_full_gate_when_group_diff_touches_a_protected_path(
     assert {b["head_sha"] for b in fake2.check_posts} == {HEAD}
 
 
-async def test_run_once_posts_full_gate_at_group_when_owner_approved_and_group_protected(
+async def test_run_once_posts_nothing_at_group_when_approved_pr_is_batched_with_a_sibling(
     fake2, oracle_config
 ):
-    fake2.group_files = [{"filename": "tests/acceptance/other_pr.py"}]
+    fake2.changed = [{"filename": "tests/acceptance/own.py"}]
+    fake2.group_files = [
+        {"filename": "tests/acceptance/own.py"},
+        {"filename": "tests/acceptance/sibling.py"},
+    ]
     fake2.queue_ref(5, HEAD, GROUP)
     config = config_for(oracle_config, ACCEPTANCE_SOURCE)
-    await run_once(config, mint=_mint)
-    at_group = [b for b in fake2.check_posts if b["head_sha"] == GROUP]
-    assert {b["output"]["summary"] for b in at_group} == {
-        "Posted after the owner approved this exact commit and the rulesets were active."
-    }
+    lines = await run_once(config, mint=_mint)
+    [entry] = _queue(lines)
+    assert (entry.decision, entry.result) == ("protected", "not_ready")
+    assert "sibling.py" in entry.detail
+    assert GROUP not in {b["head_sha"] for b in fake2.check_posts}
 
 
-async def test_run_once_refuses_queue_entry_when_ref_sha_is_not_the_pr_head(
+async def test_run_once_makes_no_queue_posts_when_ref_sha_is_not_the_pr_head(
     fake2, oracle_config
 ):
     fake2.reviews = []
     fake2.queue_ref(5, OTHER, GROUP)
     config = config_for(oracle_config, ACCEPTANCE_SOURCE)
     lines = await run_once(config, mint=_mint)
-    assert [line.result for line in _queue(lines)] == ["not_ready"]
-    assert GROUP not in {b["head_sha"] for b in fake2.check_posts}
+    [entry] = _queue(lines)
+    assert entry.result == "not_ready"
+    assert "not the commit this queue entry was made from" in entry.detail
+    assert len(fake2.check_posts) == 2  # the PR sweep's own pair; none from the queue
+    assert {b["head_sha"] for b in fake2.check_posts} == {HEAD}
 
 
-async def test_run_once_refuses_queue_entry_when_target_branch_differs_from_pr_base(
+async def test_run_once_makes_no_queue_posts_when_target_branch_differs_from_pr_base(
     fake2, oracle_config
 ):
     fake2.reviews = []
     fake2.queue_ref(5, HEAD, GROUP, base="release")
     config = config_for(oracle_config, ACCEPTANCE_SOURCE)
     lines = await run_once(config, mint=_mint)
-    assert [line.result for line in _queue(lines)] == ["not_ready"]
-    assert GROUP not in {b["head_sha"] for b in fake2.check_posts}
+    [entry] = _queue(lines)
+    assert entry.result == "not_ready"
+    assert "not the queue's target branch" in entry.detail
+    assert len(fake2.check_posts) == 2  # the PR sweep's own pair; none from the queue
+    assert {b["head_sha"] for b in fake2.check_posts} == {HEAD}
 
 
 async def test_run_once_skips_queue_entry_when_its_pr_is_not_open(fake2, oracle_config):

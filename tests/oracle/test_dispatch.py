@@ -51,6 +51,49 @@ async def test_post_for_pr_uses_full_gate_when_a_protected_path_changed(
     }
 
 
+def _na_success(name: str) -> dict:
+    return {
+        "name": name,
+        "status": "completed",
+        "conclusion": "success",
+        "app": {"id": 6065931},
+        "output": {"summary": NOT_APPLICABLE_SUMMARY},
+    }
+
+
+async def test_post_for_pr_posts_both_checks_when_only_not_applicable_successes_exist(
+    fake2, api2, oracle_config
+):
+    fake2.changed = [{"filename": "tests/acceptance/a.py"}]
+    fake2.check_runs = [_na_success(n) for n in ("oracle-audit", "cross-model-review")]
+    result = await _post(api2, config_for(oracle_config, ACCEPTANCE_SOURCE))
+    assert result.ok
+    assert result.skipped == ()
+    assert [b["conclusion"] for b in fake2.check_posts] == ["success", "success"]
+
+
+async def test_post_for_pr_fails_stale_not_applicable_checks_when_full_gate_refuses(
+    fake2, api2, oracle_config
+):
+    fake2.changed = [{"filename": "tests/acceptance/a.py"}]
+    fake2.reviews = []
+    fake2.check_runs = [_na_success(n) for n in ("oracle-audit", "cross-model-review")]
+    result = await _post(api2, config_for(oracle_config, ACCEPTANCE_SOURCE))
+    assert result.refusal and "no review by owner" in result.refusal
+    assert "failed stale not-applicable checks" in result.refusal
+    assert {b["conclusion"] for b in fake2.check_posts} == {"failure"}
+    assert {b["head_sha"] for b in fake2.check_posts} == {HEAD}
+
+
+async def test_post_for_pr_posts_nothing_when_refused_and_no_stale_check_exists(
+    fake2, api2, oracle_config
+):
+    fake2.changed = [{"filename": "tests/acceptance/a.py"}]
+    fake2.reviews = []
+    await _post(api2, config_for(oracle_config, ACCEPTANCE_SOURCE))
+    assert fake2.check_posts == []
+
+
 async def test_post_for_pr_refuses_as_not_ready_when_protected_and_owner_has_not_approved(
     fake2, api2, oracle_config
 ):

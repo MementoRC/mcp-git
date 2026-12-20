@@ -17,6 +17,7 @@ __all__ = [
     "post_all",
     "refused",
     "rerun_guard",
+    "stale_successes",
     "target_mismatch",
 ]
 
@@ -61,14 +62,40 @@ def target_mismatch(pr: PullRequest, target: Target) -> str | None:
     return None
 
 
-def already_done(runs: Any, app_id: int) -> set[str]:
+def _ours(run: Any, app_id: int, conclusion: str) -> bool:
+    return (
+        run.get("status") == "completed"
+        and run.get("conclusion") == conclusion
+        and (run.get("app") or {}).get("id") == app_id
+    )
+
+
+def _summary(run: Any) -> str | None:
+    output = run.get("output")
+    return output.get("summary") if isinstance(output, dict) else None
+
+
+def already_done(runs: Any, app_id: int, *, not_summary: str | None = None) -> set[str]:
+    """Names with a successful check of ours; those whose summary is *not_summary*
+    do not count (a 'not applicable' success never stands in for the full gate)."""
     return {
         r.get("name")
         for r in runs
-        if r.get("status") == "completed"
-        and r.get("conclusion") == "success"
-        and (r.get("app") or {}).get("id") == app_id
+        if _ours(r, app_id, "success")
+        and (not_summary is None or _summary(r) != not_summary)
     } & set(CHECKS)
+
+
+def stale_successes(runs: Any, app_id: int, summary: str) -> list[str]:
+    """Names whose passing check of ours carries exactly *summary*."""
+    return sorted(
+        {
+            r.get("name")
+            for r in runs
+            if _ours(r, app_id, "success") and _summary(r) == summary
+        }
+        & set(CHECKS)
+    )
 
 
 async def post_all(

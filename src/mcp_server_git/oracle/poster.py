@@ -9,6 +9,7 @@ and the choice between the two live in :mod:`dispatch`; a :class:`Target`
 moves the POST to a merge-group commit. Organization repos stay refused.
 """
 
+from .applicability import NOT_APPLICABLE_SUMMARY
 from .config import OracleConfig
 from .gates import owner_approved, rulesets_active
 from .github_api import OracleApiError, PullRequest
@@ -65,7 +66,8 @@ async def _checked(
     if reason:
         return reason
     existing = await api.list_check_runs(target.sha or first.head_sha)
-    skipped = tuple(n for n in CHECKS if n in already_done(existing, config.app_id))
+    done = already_done(existing, config.app_id, not_summary=NOT_APPLICABLE_SUMMARY)
+    skipped = tuple(n for n in CHECKS if n in done)
     final, reason = await _gates_pass(api, number, owner, first)
     if reason:
         return reason

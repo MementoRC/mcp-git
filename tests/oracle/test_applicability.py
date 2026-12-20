@@ -144,7 +144,7 @@ async def test_decide_for_group_returns_not_applicable_when_group_diff_is_clean(
     assert fake2.compares == [f"{PARENT}...{GROUP}"]
 
 
-async def test_decide_for_group_returns_protected_when_other_pr_touches_protected(
+async def test_decide_for_group_returns_blocked_when_other_pr_touches_protected(
     fake2, api2
 ):
     fake2.group_files = [
@@ -155,7 +155,43 @@ async def test_decide_for_group_returns_protected_when_other_pr_touches_protecte
         api2, _repo(ACCEPTANCE_SOURCE), 5, await api2.get_pr(5), group_sha=GROUP
     )
     assert not result.not_applicable
+    assert result.blocked
     assert "queue group changes protected path" in result.reason
+
+
+async def test_decide_for_group_returns_blocked_when_sibling_is_batched_with_protected_pr(
+    fake2, api2
+):
+    fake2.changed = [{"filename": "tests/acceptance/own.py"}]
+    fake2.group_files = [
+        {"filename": "tests/acceptance/own.py"},
+        {"filename": "tests/acceptance/sibling.py"},
+    ]
+    result = await decide(
+        api2, _repo(ACCEPTANCE_SOURCE), 5, await api2.get_pr(5), group_sha=GROUP
+    )
+    assert result.blocked
+    assert "sibling.py" in result.reason
+
+
+async def test_decide_for_group_returns_protected_unblocked_when_only_own_paths_are_protected(
+    fake2, api2
+):
+    fake2.changed = [{"filename": "tests/acceptance/own.py"}]
+    fake2.group_files = [{"filename": "tests/acceptance/own.py"}]
+    result = await decide(
+        api2, _repo(ACCEPTANCE_SOURCE), 5, await api2.get_pr(5), group_sha=GROUP
+    )
+    assert (result.not_applicable, result.blocked) == (False, False)
+
+
+async def test_decide_returns_protected_when_pr_lists_more_files_than_the_api_cap(
+    fake2, api2
+):
+    fake2.changed = [{"filename": f"src/f{i}.py"} for i in range(3000)]
+    result = await _decide(api2, ACCEPTANCE_SOURCE)
+    assert (result.not_applicable, result.blocked) == (False, False)
+    assert "too many changed files" in result.reason
 
 
 @pytest.mark.parametrize("status", ["diverged", "behind", "identical"])
