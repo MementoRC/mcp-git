@@ -212,14 +212,19 @@ def _guard_with_block(text: str) -> list[str]:
     ]
     if len(withs) != 1:
         raise ProtectedSourceError("oracle-guard call needs exactly one with: block")
-    body = [
-        line
-        for line in lines[withs[0] + 1 : hi]
-        if _live(line) and _indent(line) > floor
-    ]
+    body: list[str] = []
+    for line in lines[withs[0] + 1 : hi]:
+        if not _live(line):
+            continue
+        if _indent(line) <= floor:
+            break  # a sibling key (secrets:, env:, ...) ends the with: body
+        body.append(line)
     if not body:
         raise ProtectedSourceError("oracle-guard with: block is empty")
-    return [line for line in body if _indent(line) == _indent(body[0])]
+    first = _indent(body[0])
+    if any(floor < _indent(line) < first for line in body):
+        raise ProtectedSourceError("inconsistent indentation in with: block")
+    return [line for line in body if _indent(line) == first]
 
 
 def parse_guard_inputs(text: str, names: Sequence[str]) -> tuple[str, ...]:

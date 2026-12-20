@@ -11,6 +11,8 @@ Only the timer chooses between the two paths. The MCP tool
 ``github_post_oracle_checks`` always runs the full gate (never weaker). A
 'not applicable' success never counts as the full gate having passed, and one
 left at a commit that is now protected is failed when the full gate refuses.
+The MCP tool never retracts a stale not-applicable success; the timer does,
+and the check-runs listing's filter=latest makes the later failure win.
 """
 
 from dataclasses import replace

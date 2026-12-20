@@ -158,6 +158,22 @@ def test_parse_guard_inputs_raises_when_there_is_not_exactly_one_call(extra):
         parse_guard_inputs(text, INPUTS)
 
 
+@pytest.mark.parametrize("sibling", ["secrets", "env"])
+def test_parse_guard_inputs_raises_when_input_is_only_under_a_sibling_key(sibling):
+    text = GUARD_YML.replace(
+        "      manifest-path: tests/acceptance/oracle/MANIFEST.sha256\n", ""
+    )
+    text += f"    {sibling}:\n      manifest-path: tests/elsewhere\n"
+    with pytest.raises(ProtectedSourceError, match="not found"):
+        parse_guard_inputs(text, INPUTS)
+
+
+def test_parse_guard_inputs_raises_when_with_block_has_an_odd_dedent():
+    text = GUARD_YML.replace("      manifest-path:", "     manifest-path:")
+    with pytest.raises(ProtectedSourceError, match="indentation"):
+        parse_guard_inputs(text, INPUTS)
+
+
 def test_parse_acceptance_yml_ignores_keys_when_nested_below_a_section_key():
     text = acceptance().replace(
         "derivations:\n  dir: derivs\n", "derivations:\n  extra:\n    dir: derivs\n"
