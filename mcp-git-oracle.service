@@ -1,0 +1,36 @@
+# User-level systemd service: one oracle pass over every open PR (#398)
+# Triggered by mcp-git-oracle.timer; reads ~/.config/mcp-git/oracle.toml.
+# Install to: ~/.config/systemd/user/mcp-git-oracle.service
+#
+# Installation:
+#   mkdir -p ~/.config/systemd/user
+#   cp mcp-git-oracle.service mcp-git-oracle.timer ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now mcp-git-oracle.timer
+#
+# Commands:
+#   systemctl --user status mcp-git-oracle.timer
+#   systemctl --user start mcp-git-oracle.service   # run a pass now
+#   journalctl --user -u mcp-git-oracle -f
+
+[Unit]
+Description=MCP Git oracle approver, one pass (User)
+Documentation=https://github.com/MementoRC/mcp-git
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/ClaudeCode/Servers/git/development
+
+# Environment
+Environment=LOG_LEVEL=INFO
+Environment=PYTHONPATH=%h/ClaudeCode/Servers/git/development/src
+
+# Exit status 1 when any PR line is an error ("not ready" is not an error)
+ExecStart=%h/.pixi/bin/pixi run oracle-run-once
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=mcp-git-oracle
