@@ -15,6 +15,7 @@ from mcp_server_git.oracle.github_api import open_api
 
 TOKEN = "ghs_" + "a" * 36
 HEAD = "a" * 40
+BASE = "b" * 40
 SLUG = "acme/widgets"
 GUARD = "oracle-guard.yml"
 
@@ -79,7 +80,7 @@ class FakeGitHub:
         return web.json_response(
             {
                 "head": {"sha": self.heads[pick]},
-                "base": {"ref": base},
+                "base": {"ref": base, "sha": BASE},
                 "user": {"login": "bot"},
             }
         )
@@ -161,6 +162,20 @@ async def fake(monkeypatch):
 
 @pytest.fixture
 async def api(fake):
+    async with open_api(TOKEN, "acme", "widgets") as opened:
+        yield opened
+
+
+@pytest.fixture
+async def fake2(monkeypatch):
+    from .fake_phase2 import serving  # lazy: fake_phase2 imports this module
+
+    async with serving(monkeypatch) as github:
+        yield github
+
+
+@pytest.fixture
+async def api2(fake2):
     async with open_api(TOKEN, "acme", "widgets") as opened:
         yield opened
 

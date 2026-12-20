@@ -25,6 +25,7 @@ dependencies = [
 mcp-server-git = "mcp_server_git:main"
 mcp-git-lean = "mcp_server_git.lean:main"
 mcp-git-http = "mcp_server_git.http_lean_server:main"
+mcp-git-oracle = "mcp_server_git.oracle.cli:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -274,7 +275,8 @@ pixi-git-server-lean-debug = { cmd = "python -m mcp_server_git.lean -vv --enable
 
 # HTTP lean interface (FastAPI + SSE transport)
 pixi-git-server-http = { cmd = "python -m mcp_server_git.http_lean_server --port 4100", env = { PYTHONPATH = "src", CLAUDECODE = "0" } }
-pixi-git-server-http-debug = { cmd = "python -m mcp_server_git.http_lean_server -vv --port 4100", env = { PYTHONPATH = "src", LOG_LEVEL = "DEBUG", CLAUDECODE = "0" } }
+oracle-run-once = { cmd = "python -m mcp_server_git.oracle.cli run-once", env = { PYTHONPATH = "src", CLAUDECODE = "0" } }
+pixi-git-server-http-debug ={ cmd = "python -m mcp_server_git.http_lean_server -vv --port 4100", env = { PYTHONPATH = "src", LOG_LEVEL = "DEBUG", CLAUDECODE = "0" } }
 
 # Auto-install and run MCP server (for ClaudeCode integration)
 mcp-server-git = { cmd = "python -m mcp_server_git", env = { PYTHONPATH = "src", CLAUDECODE = "0" } }

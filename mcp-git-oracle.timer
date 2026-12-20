@@ -1,0 +1,25 @@
+# User-level systemd timer that runs mcp-git-oracle.service (#398)
+# Install to: ~/.config/systemd/user/mcp-git-oracle.timer
+#
+# Installation:
+#   mkdir -p ~/.config/systemd/user
+#   cp mcp-git-oracle.service mcp-git-oracle.timer ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now mcp-git-oracle.timer
+#
+# Commands:
+#   systemctl --user list-timers mcp-git-oracle.timer
+#   systemctl --user stop mcp-git-oracle.timer
+#   journalctl --user -u mcp-git-oracle -f
+
+[Unit]
+Description=Run the MCP Git oracle approver every 5 minutes (User)
+Documentation=https://github.com/MementoRC/mcp-git
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Unit=mcp-git-oracle.service
+
+[Install]
+WantedBy=timers.target

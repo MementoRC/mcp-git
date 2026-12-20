@@ -9,11 +9,17 @@
     [[repos]]
     slug = "owner/repo"
     guard_workflow = "oracle-guard.yml"
+    # optional; without it every PR goes through the full gate
+    protected_source = { kind = "acceptance_yml", path = ".acceptance.yml" }
+    # or: { kind = "guard_workflow_input", inputs = ["oracle-path", "manifest-path"] }
+
+``acceptance_yml`` reads ``protected.paths`` from *path* (default
+``.acceptance.yml``); ``guard_workflow_input`` reads the named ``with:`` inputs
+of the guard workflow file (``.github/workflows/<guard_workflow>``). Both are
+read at the PR's base commit.
 
 Parsed strictly: an unknown key, a wrong type, a missing file or a loose key
 file raises :class:`OracleConfigError`.
-
-TODO(#398 phase 2): protected-path config and the 'not applicable' path.
 """
 
 import os
@@ -29,6 +35,7 @@ __all__ = [
     "OracleConfig",
     "OracleConfigError",
     "OracleRepo",
+    "ProtectedSource",
     "config_path",
     "load_config",
 ]
@@ -36,8 +43,11 @@ __all__ = [
 CONFIG_ENV_VAR = "MCP_GIT_ORACLE_CONFIG"
 DEFAULT_CONFIG = "~/.config/mcp-git/oracle.toml"
 _TOP_KEYS = frozenset({"app_id", "private_key_file", "installation_id", "repos"})
-_REPO_KEYS = frozenset({"slug", "guard_workflow", "guard_event"})
+_REPO_KEYS = frozenset({"slug", "guard_workflow", "guard_event", "protected_source"})
 DEFAULT_GUARD_EVENT = "pull_request_target"
+ACCEPTANCE_YML = "acceptance_yml"
+GUARD_WORKFLOW_INPUT = "guard_workflow_input"
+DEFAULT_ACCEPTANCE_PATH = ".acceptance.yml"
 
 
 class OracleConfigError(Exception):
@@ -45,10 +55,24 @@ class OracleConfigError(Exception):
 
 
 @dataclass(frozen=True)
+class ProtectedSource:
+    """Where a repo's protected paths live (read at the PR's base commit).
+
+    ``path`` is the file in the repo; ``inputs`` are the guard-workflow ``with:``
+    input names (``guard_workflow_input`` only).
+    """
+
+    kind: str
+    path: str
+    inputs: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class OracleRepo:
     slug: str
     guard_workflow: str
     guard_event: str = DEFAULT_GUARD_EVENT
+    protected_source: ProtectedSource | None = None
 
 
 @dataclass(frozen=True)
@@ -90,6 +114,35 @@ def _check_keys(table: dict[str, Any], allowed: frozenset[str], where: str) -> N
         raise OracleConfigError(f"oracle config: unknown key(s) in {where}: {unknown}")
 
 
+def _parse_source(raw: object, guard_workflow: str) -> ProtectedSource | None:
+    if raw is None:
+        return None
+    where = "protected_source "
+    if not isinstance(raw, dict):
+        raise OracleConfigError("oracle config: protected_source must be a table")
+    kind = _string(raw, "kind", where)
+    if kind == ACCEPTANCE_YML:
+        _check_keys(raw, frozenset({"kind", "path"}), "protected_source")
+        path = _string(raw, "path", where) if "path" in raw else DEFAULT_ACCEPTANCE_PATH
+        return ProtectedSource(kind, path)
+    if kind == GUARD_WORKFLOW_INPUT:
+        _check_keys(raw, frozenset({"kind", "inputs"}), "protected_source")
+        inputs = raw.get("inputs")
+        if (
+            not isinstance(inputs, list)
+            or not inputs
+            or not all(isinstance(i, str) and i.strip() for i in inputs)
+        ):
+            raise OracleConfigError(
+                "oracle config: protected_source inputs must be a non-empty "
+                "list of strings"
+            )
+        return ProtectedSource(
+            kind, f".github/workflows/{guard_workflow}", tuple(inputs)
+        )
+    raise OracleConfigError(f"oracle config: unknown protected_source kind {kind!r}")
+
+
 def _parse_repo(entry: object) -> OracleRepo:
     if not isinstance(entry, dict):
         raise OracleConfigError("oracle config: each [[repos]] entry must be a table")
@@ -101,10 +154,12 @@ def _parse_repo(entry: object) -> OracleRepo:
     event = (
         _string(entry, "guard_event", "[[repos]] ") if "guard_event" in entry else None
     )
+    guard_workflow = _string(entry, "guard_workflow", "[[repos]] ")
     return OracleRepo(
         slug,
-        _string(entry, "guard_workflow", "[[repos]] "),
+        guard_workflow,
         event or DEFAULT_GUARD_EVENT,
+        _parse_source(entry.get("protected_source"), guard_workflow),
     )
 
 
